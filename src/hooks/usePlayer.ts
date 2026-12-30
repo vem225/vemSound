@@ -1,20 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioEngine, type Track } from "../lib/audio";
 import { clampGain, FLAT_GAINS, PRESETS, sameGains } from "../lib/equalizer";
+import { makeId, parseFileName } from "../lib/tracks";
 
 const AUDIO_EXT = /\.(mp3|flac|ogg|opus|wav|m4a|aac)$/i;
-
-function parseFileName(fileName: string): { artist: string; title: string } {
-  const base = fileName.replace(/\.[^.]+$/, "").trim();
-  const match = base.match(/^(.+?)\s+-\s+(.+)$/);
-  if (match) return { artist: match[1].trim(), title: match[2].trim() };
-  return { artist: "Неизвестный исполнитель", title: base || "Без названия" };
-}
-
-function makeId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
 
 export function usePlayer() {
   const engineRef = useRef<AudioEngine | null>(null);
@@ -46,7 +35,7 @@ export function usePlayer() {
       currentIdRef.current = track?.id ?? null;
       setCurrentId(track?.id ?? null);
       setTime(0);
-      setDuration(0);
+      setDuration(track?.duration ?? 0);
       engine.load(track);
       if (track) {
         void engine.play().catch(() => setIsPlaying(false));
@@ -61,7 +50,7 @@ export function usePlayer() {
     engine.bind({
       onTime: (nextTime, nextDuration) => {
         setTime(nextTime);
-        setDuration(nextDuration);
+        if (nextDuration > 0) setDuration(nextDuration);
       },
       onEnded: () => {
         const list = tracksRef.current;
@@ -84,18 +73,26 @@ export function usePlayer() {
     engine.setEq(gains, eqEnabled);
   }, [engine, gains, eqEnabled]);
 
+  const addTracks = useCallback(
+    (added: Track[], playFirst = false) => {
+      if (added.length === 0) return;
+      setTracks((prev) => [...prev, ...added]);
+      if (playFirst) playTrack(added[0]);
+    },
+    [playTrack],
+  );
+
   const addFiles = useCallback(
     (input: FileList | File[]) => {
       const files = Array.from(input).filter((file) => file.type.startsWith("audio/") || AUDIO_EXT.test(file.name));
       if (files.length === 0) return;
       const added: Track[] = files.map((file) => {
         const { artist, title } = parseFileName(file.name);
-        return { id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name };
+        return { id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name, source: "local" };
       });
-      setTracks((prev) => [...prev, ...added]);
-      if (!currentIdRef.current) playTrack(added[0]);
+      addTracks(added, !currentIdRef.current);
     },
-    [playTrack],
+    [addTracks],
   );
 
   const selectTrack = useCallback(
@@ -167,6 +164,7 @@ export function usePlayer() {
     eqEnabled,
     gains,
     activePresetId,
+    addTracks,
     addFiles,
     selectTrack,
     togglePlay,

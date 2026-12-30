@@ -6,6 +6,11 @@ export type Track = {
   artist: string;
   url: string;
   fileName: string;
+  album?: string;
+  duration?: number;
+  cover?: string;
+  path?: string;
+  source?: "local" | "download" | "archive";
 };
 
 export type EngineEvents = {

@@ -6,6 +6,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { usePlayer } from "./hooks/usePlayer";
+import type { Track } from "./lib/audio";
 
 const TITLES: Record<ViewId, string> = {
   library: "Моя музыка",
@@ -17,6 +18,10 @@ const TITLES: Record<ViewId, string> = {
 export default function App() {
   const [view, setView] = useState<ViewId>("library");
   const player = usePlayer();
+
+  const handleAddedTrack = (track: Track) => {
+    player.addTracks([track], true);
+  };
 
   return (
     <div className="app">
@@ -37,10 +42,11 @@ export default function App() {
               currentId={player.currentId}
               isPlaying={player.isPlaying}
               onAddFiles={player.addFiles}
+              onAddTracks={player.addTracks}
               onSelectTrack={player.selectTrack}
             />
           )}
-          {view === "online" && <OnlineView />}
+          {view === "online" && <OnlineView onTrackAdded={handleAddedTrack} />}
           {view === "equalizer" && (
             <EqualizerView
               gains={player.gains}

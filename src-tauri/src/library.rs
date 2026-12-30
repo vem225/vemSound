@@ -1,0 +1,159 @@
+//! Local library: folder picker and folder scan with tag reading.
+//!
+//! Tags come from `lofty`, covers are cached as small files in the app
+//! cache folder and shown through the asset protocol.
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::probe::Probe;
+use lofty::tag::Accessor;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+const AUDIO_EXTS: [&str; 8] = ["mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "oga"];
+const MAX_TRACKS: usize = 5000;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScannedTrack {
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration: f64,
+    pub cover: Option<String>,
+}
+
+fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| AUDIO_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+fn cache_covers_dir(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_cache_dir().ok()?.join("covers");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+fn save_cover(app: &AppHandle, path: &Path, data: &[u8], mime: Option<&str>) -> Option<String> {
+    if data.is_empty() || data.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let ext = match mime.unwrap_or("").to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => return None,
+    };
+    let dir = cache_covers_dir(app)?;
+    let mut hasher = DefaultHasher::new();
+    path.to_string_lossy().hash(&mut hasher);
+    data.hash(&mut hasher);
+    let file = dir.join(format!("{:016x}.{ext}", hasher.finish()));
+    if !file.exists() {
+        std::fs::write(&file, data).ok()?;
+    }
+    Some(file.to_string_lossy().to_string())
+}
+
+fn read_track(app: &AppHandle, path: &Path) -> ScannedTrack {
+    let file_stem = path
+        .file_stem()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Без названия".to_string());
+
+    let mut title = file_stem.clone();
+    let mut artist = "Неизвестный исполнитель".to_string();
+    let mut album: Option<String> = None;
+    let mut duration = 0.0_f64;
+    let mut cover: Option<String> = None;
+
+    if let Ok(tagged) = Probe::open(path).and_then(|probe| probe.read()) {
+        duration = tagged.properties().duration().as_secs_f64();
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(value) = tag.title().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+                title = value;
+            }
+            if let Some(value) = tag.artist().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+                artist = value;
+            }
+            album = tag.album().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            if let Some(picture) = tag.pictures().first() {
+                cover = save_cover(app, path, picture.data(), picture.mime_type().map(|m| m.as_str()));
+            }
+        }
+    }
+
+    ScannedTrack {
+        path: path.to_string_lossy().to_string(),
+        title,
+        artist,
+        album,
+        duration,
+        cover,
+    }
+}
+
+/// Opens the system folder picker (desktop only) and returns the chosen path.
+#[tauri::command]
+pub async fn pick_music_folder() -> Result<Option<String>, String> {
+    #[cfg(desktop)]
+    {
+        let folder = tauri::async_runtime::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Выберите папку с музыкой")
+                .pick_folder()
+        })
+        .await
+        .map_err(|error| format!("Не удалось открыть окно выбора: {error}"))?;
+        Ok(folder.map(|path| path.to_string_lossy().to_string()))
+    }
+    #[cfg(mobile)]
+    {
+        Ok(None)
+    }
+}
+
+/// Scans a folder recursively and reads title, artist, album, duration and cover.
+#[tauri::command]
+pub async fn scan_folder(app: AppHandle, path: String) -> Result<Vec<ScannedTrack>, String> {
+    let root = PathBuf::from(path.trim());
+    if !root.is_dir() {
+        return Err("Папка не найдена.".to_string());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut tracks = Vec::new();
+        let mut queue = VecDeque::from([root]);
+
+        while let Some(dir) = queue.pop_front() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let entry_path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                if entry_path.is_dir() {
+                    queue.push_back(entry_path);
+                } else if is_audio(&entry_path) {
+                    tracks.push(read_track(&app, &entry_path));
+                    if tracks.len() >= MAX_TRACKS {
+                        return Ok(tracks);
+                    }
+                }
+            }
+        }
+
+        Ok(tracks)
+    })
+    .await
+    .map_err(|error| format!("Ошибка сканирования: {error}"))?
+}

@@ -2,6 +2,9 @@
 //!
 //! Commands are thin: the audio work lives in `vemsound-core`.
 
+mod library;
+mod online;
+
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -75,15 +78,6 @@ fn apply_equalizer(gains: Vec<f32>, enabled: bool, state: State<'_, EqState>) ->
     })
 }
 
-/// Placeholder for online downloading. Sources are added later.
-#[tauri::command]
-fn download_track(url: String) -> Result<String, String> {
-    if url.trim().is_empty() {
-        return Err("Пустая ссылка.".into());
-    }
-    Err("Онлайн-источники ещё не подключены: пришли сайты, и я добавлю загрузку.".into())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -92,7 +86,12 @@ pub fn run() {
             list_eq_presets,
             get_equalizer,
             apply_equalizer,
-            download_track
+            online::download_track,
+            online::search_archive,
+            online::list_archive_tracks,
+            online::download_archive_track,
+            library::pick_music_folder,
+            library::scan_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running vemSound");
