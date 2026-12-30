@@ -3,7 +3,9 @@
 //! Commands are thin: the audio work lives in `vemsound-core`.
 
 mod library;
+mod meta;
 mod online;
+mod update;
 
 use std::sync::Mutex;
 
@@ -81,6 +83,7 @@ fn apply_equalizer(gains: Vec<f32>, enabled: bool, state: State<'_, EqState>) ->
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(EqState::default())
         .invoke_handler(tauri::generate_handler![
             list_eq_presets,
@@ -91,7 +94,13 @@ pub fn run() {
             online::list_archive_tracks,
             online::download_archive_track,
             library::pick_music_folder,
-            library::scan_folder
+            library::scan_folder,
+            meta::fetch_lyrics,
+            meta::fetch_cover,
+            update::check_update,
+            update::download_update,
+            update::install_update,
+            update::open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running vemSound");

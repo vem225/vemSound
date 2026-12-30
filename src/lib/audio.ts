@@ -28,6 +28,7 @@ export class AudioEngine {
   private audio: HTMLAudioElement;
   private context: AudioContext | null = null;
   private filters: BiquadFilterNode[] = [];
+  private analyserNode: AnalyserNode | null = null;
   private gains: number[] = Array<number>(NUM_BANDS).fill(0);
   private eqEnabled = false;
 
@@ -63,9 +64,19 @@ export class AudioEngine {
       node = filter;
       this.filters.push(filter);
     }
-    node.connect(context.destination);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.78;
+    node.connect(analyser);
+    analyser.connect(context.destination);
+    this.analyserNode = analyser;
     this.context = context;
     this.applyFilters();
+  }
+
+  /** Analyser for the music visualizer. Null until the first play. */
+  getAnalyser(): AnalyserNode | null {
+    return this.analyserNode;
   }
 
   private applyFilters(): void {
@@ -99,6 +110,13 @@ export class AudioEngine {
 
   pause(): void {
     this.audio.pause();
+  }
+
+  /** Resumes a suspended audio context (for example after opening the lyrics view). */
+  async resumeContext(): Promise<void> {
+    if (this.context?.state === "suspended") {
+      await this.context.resume().catch(() => undefined);
+    }
   }
 
   seek(seconds: number): void {

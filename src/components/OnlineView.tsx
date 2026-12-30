@@ -29,6 +29,13 @@ function errorText(error: unknown, fallback: string): string {
   return typeof error === "string" ? error : fallback;
 }
 
+const MP3_LIKE = /\.(mp3|m4a|aac)$/i;
+
+/** First track of an item, preferring common MP3/M4A over huge lossless files. */
+function firstTrack(tracks: ArchiveTrack[]): ArchiveTrack | null {
+  return tracks.find((track) => MP3_LIKE.test(track.name)) ?? tracks[0] ?? null;
+}
+
 export function OnlineView({ onTrackAdded }: Props) {
   const [tab, setTab] = useState<Tab>("link");
 
@@ -41,9 +48,9 @@ export function OnlineView({ onTrackAdded }: Props) {
   const [query, setQuery] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
   const [items, setItems] = useState<ArchiveItem[] | null>(null);
-  const [activeItem, setActiveItem] = useState<ArchiveItem | null>(null);
-  const [files, setFiles] = useState<ArchiveTrack[] | null>(null);
-  const [filesBusy, setFilesBusy] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [tracksByItem, setTracksByItem] = useState<Record<string, ArchiveTrack[]>>({});
+  const [loadingTracks, setLoadingTracks] = useState<string | null>(null);
   const [catalogMessage, setCatalogMessage] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
 
@@ -77,8 +84,8 @@ export function OnlineView({ onTrackAdded }: Props) {
     }
     setSearchBusy(true);
     setCatalogMessage(null);
-    setActiveItem(null);
-    setFiles(null);
+    setExpandedId(null);
+    setTracksByItem({});
     try {
       const found = await invoke<ArchiveItem[]>("search_archive", { query: value });
       setItems(found);
@@ -90,30 +97,68 @@ export function OnlineView({ onTrackAdded }: Props) {
     }
   };
 
-  const openItem = async (item: ArchiveItem) => {
-    setActiveItem(item);
-    setFiles(null);
-    setFilesBusy(true);
+  const loadTracks = async (item: ArchiveItem): Promise<ArchiveTrack[] | null> => {
+    const cached = tracksByItem[item.identifier];
+    if (cached) return cached;
+    setLoadingTracks(item.identifier);
     setCatalogMessage(null);
     try {
       const tracks = await invoke<ArchiveTrack[]>("list_archive_tracks", { identifier: item.identifier });
-      setFiles(tracks);
-      if (tracks.length === 0) setCatalogMessage("В этом альбоме нет аудиофайлов.");
+      setTracksByItem((prev) => ({ ...prev, [item.identifier]: tracks }));
+      if (tracks.length === 0) setCatalogMessage("В этой записи нет аудиофайлов.");
+      return tracks;
     } catch (error) {
-      setCatalogMessage(errorText(error, "Не удалось открыть альбом."));
+      setCatalogMessage(errorText(error, "Не удалось загрузить список треков."));
+      return null;
     } finally {
-      setFilesBusy(false);
+      setLoadingTracks(null);
     }
   };
 
+  const toggleItem = async (item: ArchiveItem) => {
+    if (expandedId === item.identifier) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(item.identifier);
+    if (!tracksByItem[item.identifier]) await loadTracks(item);
+  };
+
   const downloadArchive = async (item: ArchiveItem, file: ArchiveTrack) => {
+    const key = `${item.identifier}::${file.name}`;
     if (downloading) return;
-    setDownloading(file.name);
+    setDownloading(key);
     setCatalogMessage(null);
     try {
       const result = await invoke<DownloadResult>("download_archive_track", {
         identifier: item.identifier,
         name: file.name,
+      });
+      onTrackAdded(trackFromPath(result.path, result.fileName, "archive"));
+      setCatalogMessage(`Готово: ${result.fileName} добавлен в «Мою музыку».`);
+    } catch (error) {
+      setCatalogMessage(errorText(error, "Не удалось скачать файл."));
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  /** One-click download from the search result row: loads tracks and takes the first one. */
+  const quickDownload = async (item: ArchiveItem) => {
+    if (downloading || loadingTracks) return;
+    setDownloading(`quick::${item.identifier}`);
+    setCatalogMessage(null);
+    try {
+      const tracks = await loadTracks(item);
+      const track = tracks ? firstTrack(tracks) : null;
+      if (tracks && !track) {
+        setDownloading(null);
+        return;
+      }
+      if (!track) return;
+      const result = await invoke<DownloadResult>("download_archive_track", {
+        identifier: item.identifier,
+        name: track.name,
       });
       onTrackAdded(trackFromPath(result.path, result.fileName, "archive"));
       setCatalogMessage(`Готово: ${result.fileName} добавлен в «Мою музыку».`);
@@ -176,8 +221,8 @@ export function OnlineView({ onTrackAdded }: Props) {
           <section className="card">
             <h2>Internet Archive: свободная музыка</h2>
             <p className="muted">
-              Поиск по аудиозаписям с открытыми лицензиями (Creative Commons и общественное достояние). Найди исполнителя
-              или альбом, открой запись и скачай трек.
+              Поиск по аудиозаписям с открытыми лицензиями (Creative Commons и общественное достояние). Нажми «Скачать»
+              прямо в найденной записи или раскрой «Треки» и выбери нужный файл.
             </p>
             <div className="url-row">
               <input
@@ -200,55 +245,74 @@ export function OnlineView({ onTrackAdded }: Props) {
             <section className="card">
               <h2>Результаты</h2>
               <ul className="archive-list">
-                {items.map((item) => (
-                  <li key={item.identifier}>
-                    <button
-                      type="button"
-                      className={activeItem?.identifier === item.identifier ? "archive-item active" : "archive-item"}
-                      onClick={() => void openItem(item)}
-                    >
-                      <span className="archive-meta">
-                        <span className="archive-title">{item.title}</span>
-                        <span className="archive-creator">
-                          {item.creator || "Без автора"} · скачиваний: {item.downloads}
+                {items.map((item) => {
+                  const opened = expandedId === item.identifier;
+                  const tracks = tracksByItem[item.identifier];
+                  const quickKey = `quick::${item.identifier}`;
+                  return (
+                    <li key={item.identifier} className={opened ? "archive-row open" : "archive-row"}>
+                      <div className="archive-item">
+                        <span className="archive-meta">
+                          <span className="archive-title">{item.title}</span>
+                          <span className="archive-creator">
+                            {item.creator || "Без автора"} · скачиваний: {item.downloads}
+                          </span>
                         </span>
-                      </span>
-                      <span className="archive-open">Треки</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+                        <span className="archive-actions">
+                          <button
+                            type="button"
+                            className="btn primary small"
+                            disabled={downloading !== null || loadingTracks === item.identifier}
+                            onClick={() => void quickDownload(item)}
+                          >
+                            {downloading === quickKey || loadingTracks === item.identifier ? "Качаю..." : "Скачать"}
+                          </button>
+                          <button
+                            type="button"
+                            className={opened ? "btn small active" : "btn small"}
+                            onClick={() => void toggleItem(item)}
+                          >
+                            {opened ? "Скрыть" : "Треки"}
+                          </button>
+                        </span>
+                      </div>
 
-          {activeItem && (
-            <section className="card">
-              <h2>{activeItem.title}</h2>
-              <p className="muted">{activeItem.creator || "Без автора"}</p>
-              {filesBusy && <p className="hint">Загружаю список файлов...</p>}
-              {files && files.length > 0 && (
-                <ul className="archive-files">
-                  {files.map((file) => (
-                    <li key={file.name}>
-                      <span className="archive-file-meta">
-                        <span className="archive-title">{file.name}</span>
-                        <span className="archive-creator">
-                          {file.format}
-                          {file.size ? ` · ${formatSize(file.size)}` : ""}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={downloading !== null}
-                        onClick={() => void downloadArchive(activeItem, file)}
-                      >
-                        {downloading === file.name ? "Качаю..." : "Скачать"}
-                      </button>
+                      {opened && (
+                        <div className="archive-tracks">
+                          {!tracks && <p className="hint">Загружаю список треков...</p>}
+                          {tracks && tracks.length === 0 && <p className="hint">В этой записи нет аудиофайлов.</p>}
+                          {tracks && tracks.length > 0 && (
+                            <ul className="archive-files">
+                              {tracks.map((file) => {
+                                const key = `${item.identifier}::${file.name}`;
+                                return (
+                                  <li key={file.name}>
+                                    <span className="archive-file-meta">
+                                      <span className="archive-title">{file.name}</span>
+                                      <span className="archive-creator">
+                                        {file.format}
+                                        {file.size ? ` · ${formatSize(file.size)}` : ""}
+                                      </span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="btn small"
+                                      disabled={downloading !== null}
+                                      onClick={() => void downloadArchive(item, file)}
+                                    >
+                                      {downloading === key ? "Качаю..." : "Скачать"}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </li>
-                  ))}
-                </ul>
-              )}
+                  );
+                })}
+              </ul>
             </section>
           )}
         </>

@@ -1,26 +1,133 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { EqualizerView } from "./components/EqualizerView";
 import { LibraryView } from "./components/LibraryView";
+import { NowPlaying, type LyricsState } from "./components/NowPlaying";
 import { OnlineView } from "./components/OnlineView";
 import { PlayerBar } from "./components/PlayerBar";
+import { PlaylistsView } from "./components/PlaylistsView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { usePlayer } from "./hooks/usePlayer";
 import type { Track } from "./lib/audio";
+import { parseLyrics } from "./lib/lyrics";
 
 const TITLES: Record<ViewId, string> = {
   library: "Моя музыка",
   online: "Из интернета",
+  playlists: "Плейлисты",
   equalizer: "Эквалайзер",
   settings: "О плеере",
 };
 
+const EMPTY_LYRICS: LyricsState = { status: "idle", lines: [], synced: false };
+const VISUALIZER_KEY = "vemsound.visualizer";
+
+type LyricsResponse = { synced: string | null; plain: string | null };
+
 export default function App() {
   const [view, setView] = useState<ViewId>("library");
+  const [nowOpen, setNowOpen] = useState(false);
+  const [visualizer, setVisualizer] = useState(() => {
+    try {
+      return localStorage.getItem(VISUALIZER_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const [lyrics, setLyrics] = useState<LyricsState>(EMPTY_LYRICS);
+  const lyricsCache = useRef(new Map<string, LyricsState>());
+  const coverTried = useRef(new Set<string>());
+  const durationRef = useRef(0);
+
   const player = usePlayer();
+  const currentTrack = player.currentTrack;
+  const trackId = currentTrack?.id ?? null;
+  durationRef.current = player.duration;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VISUALIZER_KEY, visualizer ? "on" : "off");
+    } catch {
+      // storage may be unavailable; the toggle still works for this session
+    }
+  }, [visualizer]);
+
+  // Lyrics: synced lines from LRCLIB, cached per track.
+  useEffect(() => {
+    if (!trackId || !currentTrack) {
+      setLyrics(EMPTY_LYRICS);
+      return;
+    }
+    const cached = lyricsCache.current.get(trackId);
+    if (cached) {
+      setLyrics(cached);
+      return;
+    }
+    if (!isTauri()) {
+      const empty: LyricsState = { status: "empty", lines: [], synced: false };
+      lyricsCache.current.set(trackId, empty);
+      setLyrics(empty);
+      return;
+    }
+
+    let cancelled = false;
+    setLyrics({ status: "loading", lines: [], synced: false });
+    const title = currentTrack.title;
+    const artist = currentTrack.artist;
+    const album = currentTrack.album ?? null;
+    const duration = currentTrack.duration && currentTrack.duration > 0 ? currentTrack.duration : null;
+
+    invoke<LyricsResponse>("fetch_lyrics", { title, artist, album, duration })
+      .then((response) => {
+        const parsed = parseLyrics(response);
+        const next: LyricsState =
+          parsed.lines.length > 0
+            ? { status: "ready", lines: parsed.lines, synced: parsed.synced }
+            : { status: "empty", lines: [], synced: false };
+        lyricsCache.current.set(trackId, next);
+        if (!cancelled) setLyrics(next);
+      })
+      .catch((error: unknown) => {
+        const next: LyricsState = {
+          status: "error",
+          lines: [],
+          synced: false,
+          error: typeof error === "string" ? error : "Сервис текстов недоступен.",
+        };
+        lyricsCache.current.set(trackId, next);
+        if (!cancelled) setLyrics(next);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackId]);
+
+  // Cover: fill missing covers from free public search APIs.
+  useEffect(() => {
+    if (!trackId || !currentTrack || currentTrack.cover || !isTauri()) return;
+    if (coverTried.current.has(trackId)) return;
+    coverTried.current.add(trackId);
+    const title = currentTrack.title;
+    const artist = currentTrack.artist;
+    invoke<string | null>("fetch_cover", { title, artist })
+      .then((url) => {
+        if (url) player.setTrackCover(trackId, url);
+      })
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackId, currentTrack?.cover]);
 
   const handleAddedTrack = (track: Track) => {
     player.addTracks([track], true);
+  };
+
+  const openNowPlaying = () => {
+    if (!currentTrack) return;
+    setNowOpen(true);
+    void player.resumeContext();
   };
 
   return (
@@ -30,9 +137,7 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <h1>{TITLES[view]}</h1>
-          {player.currentTrack && view !== "library" && (
-            <span className="topbar-track">{player.currentTrack.title}</span>
-          )}
+          {currentTrack && view !== "library" && <span className="topbar-track">{currentTrack.title}</span>}
         </header>
 
         <div className="content">
@@ -47,6 +152,18 @@ export default function App() {
             />
           )}
           {view === "online" && <OnlineView onTrackAdded={handleAddedTrack} />}
+          {view === "playlists" && (
+            <PlaylistsView
+              tracks={player.tracks}
+              playlists={player.playlists}
+              currentId={player.currentId}
+              isPlaying={player.isPlaying}
+              onCreatePlaylist={player.createPlaylist}
+              onDeletePlaylist={player.deletePlaylist}
+              onRemoveFromPlaylist={player.removeFromPlaylist}
+              onPlayPlaylist={player.playPlaylist}
+            />
+          )}
           {view === "equalizer" && (
             <EqualizerView
               gains={player.gains}
@@ -62,18 +179,53 @@ export default function App() {
         </div>
       </main>
 
-      <PlayerBar
-        track={player.currentTrack}
-        isPlaying={player.isPlaying}
-        time={player.time}
-        duration={player.duration}
-        volume={player.volume}
-        onTogglePlay={player.togglePlay}
-        onNext={player.next}
-        onPrev={player.prev}
-        onSeek={player.seek}
-        onVolume={player.setVolume}
-      />
+      {!(nowOpen && currentTrack) && (
+        <PlayerBar
+          track={currentTrack}
+          isPlaying={player.isPlaying}
+          time={player.time}
+          duration={player.duration}
+          volume={player.volume}
+          repeatMode={player.repeatMode}
+          shuffle={player.shuffle}
+          sleep={player.sleep}
+          sleepLeft={player.sleepLeft}
+          playlists={player.playlists}
+          onTogglePlay={player.togglePlay}
+          onNext={player.next}
+          onPrev={player.prev}
+          onSeek={player.seek}
+          onVolume={player.setVolume}
+          onExpand={openNowPlaying}
+          onCycleRepeat={player.cycleRepeat}
+          onToggleShuffle={player.toggleShuffle}
+          onSleepTimer={player.setSleepTimer}
+          onCreatePlaylist={player.createPlaylist}
+          onAddToPlaylist={player.addToPlaylist}
+        />
+      )}
+
+      {nowOpen && currentTrack && (
+        <NowPlaying
+          track={currentTrack}
+          isPlaying={player.isPlaying}
+          time={player.time}
+          duration={player.duration || currentTrack.duration || 0}
+          lyrics={lyrics}
+          visualizer={visualizer}
+          repeatMode={player.repeatMode}
+          shuffle={player.shuffle}
+          onCycleRepeat={player.cycleRepeat}
+          onToggleShuffle={player.toggleShuffle}
+          onToggleVisualizer={() => setVisualizer((value) => !value)}
+          getAnalyser={player.getAnalyser}
+          onClose={() => setNowOpen(false)}
+          onTogglePlay={player.togglePlay}
+          onNext={player.next}
+          onPrev={player.prev}
+          onSeek={player.seek}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-export type ViewId = "library" | "online" | "equalizer" | "settings";
+export type ViewId = "library" | "online" | "playlists" | "equalizer" | "settings";
 
 type NavItem = {
   id: ViewId;
@@ -39,6 +39,16 @@ const NAV: NavItem[] = [
         <path d="M12 3v12" />
         <path d="m7 10 5 5 5-5" />
         <path d="M4 19h16" />
+      </svg>
+    ),
+  },
+  {
+    id: "playlists",
+    label: "Плейлисты",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M4 6h12M4 11h12M4 16h8" />
+        <path d="M18 13v7M14.5 16.5h7" />
       </svg>
     ),
   },
@@ -98,7 +108,7 @@ export function Sidebar({ view, onNavigate }: Props) {
 
       <div className="sidebar-foot">
         <span>Бесплатно · без рекламы</span>
-        <span className="version">v0.1.0</span>
+        <span className="version">v0.2.0</span>
       </div>
     </aside>
   );
