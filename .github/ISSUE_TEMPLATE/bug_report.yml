@@ -1,0 +1,62 @@
+name: Ошибка
+description: Что-то работает не так, как ожидалось
+title: "[Ошибка] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Спасибо за отчёт! Заполните поля ниже, чтобы проблему было проще повторить.
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+      description: Опишите проблему коротко и понятно.
+      placeholder: При нажатии на кнопку «Текст» приложение закрывается.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      description: Пошагово опишите действия.
+      placeholder: |
+        1. Открыть приложение
+        2. Добавить трек
+        3. Нажать «Текст»
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения
+      description: Версию видно в настройках.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа
+      options:
+        - Windows 10
+        - Windows 11
+        - Android 7–9
+        - Android 10–12
+        - Android 13 и новее
+        - Другая
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Дополнительно
+      description: Скриншоты, текст ошибки, модель устройства.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверка
+      options:
+        - label: Я проверил, что похожее Issue уже не открыто
+          required: true
+        - label: Я использую последнюю версию приложения
+          required: true

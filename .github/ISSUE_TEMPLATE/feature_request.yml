@@ -1,0 +1,44 @@
+name: Предложение
+description: Идея, как сделать приложение лучше
+title: "[Идея] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какая задача
+      description: Что вы хотите сделать и что сейчас мешает?
+      placeholder: Хочется, чтобы плейлисты сохранялись после перезапуска.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Как это может выглядеть
+      description: Опишите желаемое поведение или интерфейс.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Другие варианты
+      description: Если вы пробовали обойтись другими способами, расскажите.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Где это нужно
+      options:
+        - Windows и Android
+        - Только Windows
+        - Только Android
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверка
+      options:
+        - label: Я проверил, что похожее предложение уже не открыто
+          required: true
+        - label: Идея не требует пиратских источников и ключей API
+          required: true

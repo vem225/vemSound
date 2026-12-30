@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Скачать последнюю версию
+    url: https://github.com/vem225/vemSound/releases/latest
+    about: Установщики Windows и APK Android
+  - name: Правовая информация
+    url: https://github.com/vem225/vemSound/blob/main/DISCLAIMER.md
+    about: Лицензии, авторские права и отказ от ответственности

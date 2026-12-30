@@ -23,6 +23,3 @@ release/
 *.jks
 *.keystore
 keystore-password.txt
-
-# tool folder
-.freebuff/
