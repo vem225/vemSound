@@ -84,6 +84,8 @@ fn apply_equalizer(gains: Vec<f32>, enabled: bool, state: State<'_, EqState>) ->
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(EqState::default())
         .invoke_handler(tauri::generate_handler![
             list_eq_presets,

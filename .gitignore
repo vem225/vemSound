@@ -23,3 +23,8 @@ release/
 *.jks
 *.keystore
 keystore-password.txt
+# updater signing key
+src-tauri/updater.key
+src-tauri/updater.key.pub
+# updater manifest
+latest.json

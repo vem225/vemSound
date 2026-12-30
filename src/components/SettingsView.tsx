@@ -1,24 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { useLanguage } from "../contexts/LanguageContext";
-
-type UpdateInfo = {
-  currentVersion: string;
-  latestVersion: string;
-  hasUpdate: boolean;
-  notes: string;
-  releaseUrl: string;
-  assetUrl: string | null;
-  assetName: string | null;
-  assetSize: number | null;
-};
-
-type UpdateProgress = {
-  downloaded: number;
-  total: number | null;
-  done: boolean;
-};
 
 type Phase = "idle" | "checking" | "latest" | "found" | "downloading" | "installing" | "error";
 
@@ -32,42 +16,14 @@ function errorText(error: unknown, fallback: string): string {
   return typeof error === "string" ? error : fallback;
 }
 
-function formatMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
-}
-
 function UpdateSection() {
   const { t } = useLanguage();
   const [phase, setPhase] = useState<Phase>("idle");
-  const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [progress, setProgress] = useState<UpdateProgress | null>(null);
-  const [log, setLog] = useState<string[]>([]);
-  const logRef = useRef<HTMLDivElement>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [latestVersion, setLatestVersion] = useState<string | null>(null);
 
-  const addLog = (line: string) => {
-    setLog((prev) => [...prev, line].slice(-40));
-  };
-
-  useEffect(() => {
-    if (!logRef.current) return;
-    logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [log]);
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    let unlisten: (() => void) | null = null;
-    void listen<UpdateProgress>("update-progress", (event) => {
-      setProgress(event.payload);
-    }).then((stop) => {
-      unlisten = stop;
-    });
-    return () => {
-      unlisten?.();
-    };
-  }, []);
-
-  const check = async () => {
+  const checkUpdate = async () => {
     if (phase === "checking" || phase === "downloading" || phase === "installing") return;
     if (!isTauri()) {
       setPhase("error");
@@ -75,60 +31,52 @@ function UpdateSection() {
       return;
     }
     setPhase("checking");
-    setInfo(null);
     setMessage(null);
-    setLog([]);
     setProgress(null);
     try {
-      const result = await invoke<UpdateInfo>("check_update");
-      setInfo(result);
-      setPhase(result.hasUpdate ? "found" : "latest");
+      const update = await check();
+      if (update?.available) {
+        setLatestVersion(update.version);
+        setPhase("found");
+      } else {
+        setPhase("latest");
+      }
     } catch (error) {
       setPhase("error");
       setMessage(errorText(error, t("online.fail")));
-    }
-  };
-
-  const openRelease = async () => {
-    const url = info?.releaseUrl ?? "https://github.com/vem225/vemSound/releases";
-    try {
-      await invoke("open_url", { url });
-    } catch (error) {
-      setMessage(errorText(error, "Не удалось открыть браузер."));
     }
   };
 
   const downloadAndInstall = async () => {
-    if (!info?.assetUrl) return;
+    if (phase !== "found") return;
     setPhase("downloading");
     setMessage(null);
-    setProgress(null);
-    setLog([
-      `vemSound ${info.latestVersion}: ${t("online.downloading")}`,
-      `Файл: ${info.assetName ?? "установщик"}`,
-      `Источник: ${info.assetUrl}`,
-    ]);
+    setProgress(0);
     try {
-      const path = await invoke<string>("download_update", {
-        url: info.assetUrl,
-        fileName: info.assetName,
+      const update = await check();
+      if (!update?.available) {
+        setPhase("latest");
+        return;
+      }
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          setProgress(0);
+        } else if (event.event === "Progress") {
+          const chunk = event.data.chunkLength ?? 0;
+          setProgress((prev) => (prev === null ? chunk : prev + chunk));
+        } else if (event.event === "Finished") {
+          setProgress(100);
+        }
       });
-      addLog(`Загрузка завершена: ${path}`);
       setPhase("installing");
-      addLog("Запускаю установщик и закрываю плеер…");
-      await invoke("install_update", { path });
+      await relaunch();
     } catch (error) {
       setPhase("error");
       setMessage(errorText(error, t("online.fail")));
-      addLog(`Ошибка: ${errorText(error, "неизвестная ошибка")}`);
     }
   };
 
   const busy = phase === "checking" || phase === "downloading" || phase === "installing";
-  const percent =
-    progress && progress.total && progress.total > 0
-      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
-      : null;
 
   return (
     <section className="card">
@@ -138,39 +86,23 @@ function UpdateSection() {
       </p>
 
       <div className="update-row">
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void check()}>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => void checkUpdate()}>
           {phase === "checking" ? t("settings.checking") : t("settings.checkUpdates")}
         </button>
-        {info?.releaseUrl && (
-          <button type="button" className="btn" disabled={busy} onClick={() => void openRelease()}>
-            {t("settings.openGithub")}
-          </button>
-        )}
       </div>
 
-      {phase === "latest" && info && (
-        <p className="notice good">{t("settings.latest", { v: info.latestVersion })}</p>
+      {phase === "latest" && (
+        <p className="notice good">{t("settings.latest", { v: APP_VERSION })}</p>
       )}
 
-      {phase === "found" && info && (
+      {phase === "found" && latestVersion && (
         <>
-          <p className="notice">
-            {t("settings.available", { v: info.latestVersion })}
-            {info.assetSize ? ` · ${formatMb(info.assetSize)}` : ""}.
-          </p>
-          {info.notes && <pre className="update-notes">{info.notes}</pre>}
+          <p className="notice">{t("settings.available", { v: latestVersion })}</p>
           {isAndroid() ? (
-            <p className="hint">
-              {t("settings.androidHint")}
-            </p>
+            <p className="hint">{t("settings.androidHint")}</p>
           ) : (
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy || !info.assetUrl}
-              onClick={() => void downloadAndInstall()}
-            >
-              {info.assetUrl ? t("settings.downloadInstall", { v: info.latestVersion }) : t("settings.noInstaller")}
+            <button type="button" className="btn primary" disabled={busy} onClick={() => void downloadAndInstall()}>
+              {t("settings.downloadInstall", { v: latestVersion })}
             </button>
           )}
         </>
@@ -179,29 +111,15 @@ function UpdateSection() {
       {(phase === "downloading" || phase === "installing") && (
         <div className="update-progress">
           <div className="update-bar">
-            <span style={{ width: `${percent ?? 8}%` }} className={percent === null ? "indeterminate" : ""} />
+            <span style={{ width: `${progress ?? 8}%` }} className={progress === null ? "indeterminate" : ""} />
           </div>
           <span className="hint">
-            {phase === "installing"
-              ? "Установщик запущен…"
-              : percent !== null
-                ? `Загружено ${percent}%${progress?.total ? ` · ${formatMb(progress.downloaded)} из ${formatMb(progress.total)}` : ""}`
-                : `Загружено ${progress ? formatMb(progress.downloaded) : "0 МБ"}`}
+            {phase === "installing" ? "Перезапуск…" : `Загружено ${progress ?? 0}%`}
           </span>
         </div>
       )}
 
       {message && <p className="notice">{message}</p>}
-
-      {log.length > 0 && (
-        <div className="update-console" ref={logRef} aria-live="polite">
-          {log.map((line, index) => (
-            <div key={index} className="update-log-line">
-              <span className="update-log-prefix">›</span> {line}
-            </div>
-          ))}
-        </div>
-      )}
     </section>
   );
 }
