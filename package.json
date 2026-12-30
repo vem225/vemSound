@@ -1,7 +1,7 @@
 {
   "name": "vemsound",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Free, lightweight music player for Windows and Android",
   "license": "MIT",

@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Track } from "../lib/audio";
 import { baseName, formatDuration, localFileUrl, trackFromPath } from "../lib/tracks";
 import { useLanguage } from "../contexts/LanguageContext";
+import { setImportState, useImportState } from "../lib/importState";
 
 type ScannedTrack = {
   path: string;
@@ -31,8 +32,8 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const importState = useImportState();
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -81,8 +82,8 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
   };
 
   const importList = async (file: File) => {
-    if (importing) return;
-    setImporting(true);
+    if (importState.importing) return;
+    setImportState({ importing: true, message: null });
     setMessage(null);
     try {
       const text = await file.text();
@@ -93,7 +94,9 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
       let ok = 0;
       let miss = 0;
       const added: Track[] = [];
-      for (const line of lines) {
+      setImportState({ message: t("library.importProgress", { done: 0, total: lines.length }) });
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
         const parts = line.split(" - ");
         const artist = (parts[0] || "").trim();
         const title = (parts.slice(1).join(" - ") || "").trim();
@@ -121,18 +124,21 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
             name: audio.name,
           });
           const track = trackFromPath(result.path, result.fileName, "download");
-          added.push({ ...track, title: title || track.title, artist: artist || track.artist });
+          const newTrack = { ...track, title: title || track.title, artist: artist || track.artist };
+          added.push(newTrack);
+          onAddTracks([newTrack]);
           ok++;
         } catch {
           miss++;
         }
+        setImportState({ message: t("library.importProgress", { done: i + 1, total: lines.length }) });
       }
       if (added.length > 0) onAddTracks(added);
-      setMessage(t("library.importDone", { ok, total: lines.length, miss }));
+      setImportState({ message: t("library.importDone", { ok, total: lines.length, miss }), importing: false });
     } catch {
-      setMessage(t("library.importFailed"));
+      setImportState({ message: t("library.importFailed"), importing: false });
     } finally {
-      setImporting(false);
+      setImportState({ importing: false });
     }
   };
 
@@ -157,8 +163,8 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
         <button type="button" className="btn" disabled={busy} onClick={() => void addFolder()}>
           {busy ? t("library.scanning") : t("library.addFolder")}
         </button>
-        <button type="button" className="btn" disabled={importing} onClick={() => listInput.current?.click()}>
-          {importing ? t("library.importing") : t("library.importList")}
+        <button type="button" className="btn" disabled={importState.importing} onClick={() => listInput.current?.click()}>
+          {importState.importing ? t("library.importing") : t("library.importList")}
         </button>
         <input
           className="search-input"
@@ -167,7 +173,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        {message && <span className="hint">{message}</span>}
+        {(importState.message || message) && <span className="hint">{importState.message || message}</span>}
 
         <input
           ref={filesInput}
