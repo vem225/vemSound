@@ -224,16 +224,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Branded texts for vemSound
 !define MUI_WELCOMEPAGE_TITLE "Добро пожаловать в vemSound"
-!define MUI_WELCOMEPAGE_TEXT "Лёгкий музыкальный плеер для Windows.$$
-$$
-Установщик скопирует программу в выбранную папку и создаст ярлыки. Музыка и плейлисты хранятся отдельно от программы и сохранятся после обновления.$$
-$$
-Нажмите «Далее», чтобы продолжить."
+!define MUI_WELCOMEPAGE_TEXT "Лёгкий музыкальный плеер для Windows.$\r$\n$\r$\nУстановщик скопирует программу в выбранную папку и создаст ярлыки. Музыка и плейлисты хранятся отдельно от программы и сохранятся после обновления.$\r$\n$\r$\nНажмите «Далее», чтобы продолжить."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Выберите папку для установки vemSound, затем нажмите «Установить»."
 !define MUI_FINISHPAGE_TITLE "vemSound установлен"
-!define MUI_FINISHPAGE_TEXT "Спасибо, что выбрали vemSound!$$
-$$
-Музыка и плейлисты сохраняются в папке данных и не пропадают при обновлениях."
+!define MUI_FINISHPAGE_TEXT "Спасибо, что выбрали vemSound!$\r$\n$\r$\nМузыка и плейлисты сохраняются в папке данных и не пропадают при обновлениях."
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "Удаление vemSound"
 !define MUI_UNCONFIRMPAGE_TEXT_LOCATION "Удалить vemSound из папки:"
 
