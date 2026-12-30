@@ -40,6 +40,18 @@ npm run android:dev    # запуск на устройстве или эмул�
 npm run android:build  # сборка APK
 ```
 
+## Релиз 0.1.0
+
+Готовые файлы лежат в GitHub Releases (тег `v0.1.0`):
+
+- `vemSound_0.1.0_windows_x64-setup.exe` — установщик Windows (NSIS);
+- `vemSound_0.1.0_windows_x64.msi` — пакет Windows (MSI);
+- `vemSound_0.1.0_android.apk` — APK для Android 7.0+ (arm64-v8a и armeabi-v7a).
+
+APK подписан релизным ключом. Ключ и пароль лежат вне репозитория, в папке
+`%LOCALAPPDATA%\Android\keystores` (`vemsound-release.jks`, `keystore-password.txt`).
+Храните их: без этого ключа APK нельзя обновить поверх установленного приложения.
+
 ## Что уже есть
 
 - Тёмный интерфейс: медиатека, панель плеера, поиск по библиотеке.

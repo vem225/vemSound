@@ -38,7 +38,9 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
   }, [tracks, query]);
 
   const addFolder = async () => {
-    if (!isTauri()) {
+    // On Android the system folder picker is not available: use the web folder input.
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!isTauri() || isMobile) {
       folderInput.current?.click();
       return;
     }

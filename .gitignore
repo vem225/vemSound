@@ -18,5 +18,11 @@ src-tauri/gen/schemas/
 .DS_Store
 Thumbs.db
 
+# release artifacts and signing keys
+release/
+*.jks
+*.keystore
+keystore-password.txt
+
 # tool folder
 .freebuff/
