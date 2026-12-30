@@ -98,6 +98,10 @@ h2 {
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) var(--player-h);
   height: 100vh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
   background:
     radial-gradient(900px 420px at 85% -10%, rgba(139, 92, 246, 0.16), transparent 60%),
     radial-gradient(700px 380px at 20% 110%, rgba(34, 211, 238, 0.08), transparent 60%),
