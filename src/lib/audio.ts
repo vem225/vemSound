@@ -1,0 +1,106 @@
+import { clampGain, EQ_FREQUENCIES, NUM_BANDS } from "./equalizer";
+
+export type Track = {
+  id: string;
+  title: string;
+  artist: string;
+  url: string;
+  fileName: string;
+};
+
+export type EngineEvents = {
+  onTime: (time: number, duration: number) => void;
+  onEnded: () => void;
+  onPlayState: (playing: boolean) => void;
+};
+
+/**
+ * Lightweight playback engine on top of HTMLAudioElement.
+ * The equalizer chain is built once, on first play, and uses one biquad
+ * filter per band. Disabled bands sit at 0 dB, so cost stays tiny.
+ */
+export class AudioEngine {
+  private audio: HTMLAudioElement;
+  private context: AudioContext | null = null;
+  private filters: BiquadFilterNode[] = [];
+  private gains: number[] = Array<number>(NUM_BANDS).fill(0);
+  private eqEnabled = false;
+
+  constructor() {
+    this.audio = new Audio();
+    this.audio.preload = "metadata";
+  }
+
+  bind(events: EngineEvents): void {
+    this.audio.addEventListener("timeupdate", () => {
+      events.onTime(this.audio.currentTime, Number.isFinite(this.audio.duration) ? this.audio.duration : 0);
+    });
+    this.audio.addEventListener("durationchange", () => {
+      events.onTime(this.audio.currentTime, Number.isFinite(this.audio.duration) ? this.audio.duration : 0);
+    });
+    this.audio.addEventListener("ended", events.onEnded);
+    this.audio.addEventListener("play", () => events.onPlayState(true));
+    this.audio.addEventListener("pause", () => events.onPlayState(false));
+  }
+
+  private ensureChain(): void {
+    if (this.context) return;
+    const context = new AudioContext();
+    const source = context.createMediaElementSource(this.audio);
+    let node: AudioNode = source;
+    for (const hz of EQ_FREQUENCIES) {
+      const filter = context.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = hz;
+      filter.Q.value = 1.1;
+      filter.gain.value = 0;
+      node.connect(filter);
+      node = filter;
+      this.filters.push(filter);
+    }
+    node.connect(context.destination);
+    this.context = context;
+    this.applyFilters();
+  }
+
+  private applyFilters(): void {
+    this.filters.forEach((filter, index) => {
+      filter.gain.value = this.eqEnabled ? clampGain(this.gains[index] ?? 0) : 0;
+    });
+  }
+
+  setEq(gains: number[], enabled: boolean): void {
+    this.gains = [...gains];
+    this.eqEnabled = enabled;
+    this.applyFilters();
+  }
+
+  load(track: Track | null): void {
+    this.audio.pause();
+    if (!track) {
+      this.audio.removeAttribute("src");
+      return;
+    }
+    this.audio.src = track.url;
+    this.audio.load();
+  }
+
+  async play(): Promise<void> {
+    if (!this.audio.src) return;
+    this.ensureChain();
+    if (this.context?.state === "suspended") await this.context.resume();
+    await this.audio.play();
+  }
+
+  pause(): void {
+    this.audio.pause();
+  }
+
+  seek(seconds: number): void {
+    if (Number.isFinite(seconds)) this.audio.currentTime = seconds;
+  }
+
+  setVolume(value: number): void {
+    this.audio.volume = Math.max(0, Math.min(1, value));
+  }
+}
