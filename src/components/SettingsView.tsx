@@ -21,7 +21,7 @@ type UpdateProgress = {
 
 type Phase = "idle" | "checking" | "latest" | "found" | "downloading" | "installing" | "error";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.2.1";
 
 function isAndroid(): boolean {
   return /Android/i.test(navigator.userAgent);
