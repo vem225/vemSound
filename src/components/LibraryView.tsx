@@ -64,6 +64,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
           album: item.album,
           duration: item.duration || undefined,
           cover: item.cover ? localFileUrl(item.cover) : undefined,
+          coverPath: item.cover,
         };
       });
       onAddTracks(added);

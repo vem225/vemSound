@@ -16,6 +16,8 @@ use tauri::{AppHandle, Manager};
 
 const AUDIO_EXTS: [&str; 8] = ["mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "oga"];
 const MAX_TRACKS: usize = 5000;
+const STATE_FILE: &str = "library.json";
+const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,4 +158,43 @@ pub async fn scan_folder(app: AppHandle, path: String) -> Result<Vec<ScannedTrac
     })
     .await
     .map_err(|error| format!("Ошибка сканирования: {error}"))?
+}
+
+fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "Не удалось найти папку данных приложения.".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| format!("Не удалось создать папку данных: {error}"))?;
+    Ok(dir.join(STATE_FILE))
+}
+
+/// Reads the saved library and playlists from the app data folder.
+/// The file sits outside the install folder, so updates keep it.
+#[tauri::command]
+pub fn load_library(app: AppHandle) -> Result<Option<String>, String> {
+    let path = state_path(&app)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let data = std::fs::read_to_string(&path).map_err(|error| format!("Не удалось прочитать медиатеку: {error}"))?;
+    if data.len() > MAX_STATE_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(data))
+}
+
+/// Saves the library and playlists as JSON with an atomic replace.
+#[tauri::command]
+pub fn save_library(app: AppHandle, data: String) -> Result<(), String> {
+    if data.len() > MAX_STATE_BYTES {
+        return Err("Файл медиатеки слишком большой.".to_string());
+    }
+    serde_json::from_str::<serde_json::Value>(&data)
+        .map_err(|error| format!("Некорректные данные медиатеки: {error}"))?;
+    let path = state_path(&app)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, data.as_bytes()).map_err(|error| format!("Не удалось сохранить медиатеку: {error}"))?;
+    std::fs::rename(&tmp, &path).map_err(|error| format!("Не удалось заменить файл медиатеки: {error}"))?;
+    Ok(())
 }

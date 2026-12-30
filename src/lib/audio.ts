@@ -9,6 +9,8 @@ export type Track = {
   album?: string;
   duration?: number;
   cover?: string;
+  /** Path to a cached cover file on disk; used to restore the cover after restart. */
+  coverPath?: string;
   path?: string;
   source?: "local" | "download" | "archive";
 };

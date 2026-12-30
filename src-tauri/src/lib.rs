@@ -95,6 +95,8 @@ pub fn run() {
             online::download_archive_track,
             library::pick_music_folder,
             library::scan_folder,
+            library::load_library,
+            library::save_library,
             meta::fetch_lyrics,
             meta::fetch_cover,
             update::check_update,

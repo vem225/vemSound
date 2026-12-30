@@ -8,6 +8,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { PlaylistsView } from "./components/PlaylistsView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type ViewId } from "./components/Sidebar";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { usePlayer } from "./hooks/usePlayer";
 import type { Track } from "./lib/audio";
 import { parseLyrics } from "./lib/lyrics";
@@ -139,6 +140,8 @@ export default function App() {
           <h1>{TITLES[view]}</h1>
           {currentTrack && view !== "library" && <span className="topbar-track">{currentTrack.title}</span>}
         </header>
+
+        <UpdateBanner onOpenSettings={() => setView("settings")} />
 
         <div className="content">
           {view === "library" && (

@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { AudioEngine, type Track } from "../lib/audio";
 import { clampGain, FLAT_GAINS, PRESETS, sameGains } from "../lib/equalizer";
-import { makeId, parseFileName } from "../lib/tracks";
+import { localFileUrl, makeId, parseFileName } from "../lib/tracks";
 
 const AUDIO_EXT = /\.(mp3|flac|ogg|opus|wav|m4a|aac)$/i;
+const STATE_VERSION = 1;
+
+type SavedTrack = Omit<Track, "url" | "cover"> & { coverUrl?: string };
+type SavedState = { version: number; tracks: SavedTrack[]; playlists: Playlist[] };
 
 export type RepeatMode = "off" | "all" | "one";
 export type SleepTimer = number | "end" | null;
@@ -21,6 +26,7 @@ export function usePlayer() {
 
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -44,6 +50,53 @@ export function usePlayer() {
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
+
+  // Restore the saved library and playlists from the app data folder.
+  // Files with a path on disk survive restarts and app updates.
+  useEffect(() => {
+    if (!isTauri()) {
+      setHydrated(true);
+      return;
+    }
+    let cancelled = false;
+    invoke<string | null>("load_library")
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const parsed = JSON.parse(raw) as Partial<SavedState>;
+        const restored: Track[] = (Array.isArray(parsed.tracks) ? parsed.tracks : [])
+          .filter((item): item is SavedTrack => Boolean(item && typeof item.id === "string" && typeof item.path === "string" && item.path))
+          .map((item) => ({
+            ...item,
+            url: localFileUrl(item.path as string),
+            cover: item.coverPath ? localFileUrl(item.coverPath) : item.coverUrl,
+          }));
+        const restoredPlaylists = (Array.isArray(parsed.playlists) ? parsed.playlists : []).filter(
+          (item): item is Playlist => Boolean(item && typeof item.id === "string" && Array.isArray(item.trackIds)),
+        );
+        if (restored.length > 0) setTracks(restored);
+        if (restoredPlaylists.length > 0) setPlaylists(restoredPlaylists);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Save the library and playlists on every change.
+  useEffect(() => {
+    if (!hydrated || !isTauri()) return;
+    const savedTracks: SavedTrack[] = tracks
+      .filter((track) => Boolean(track.path))
+      .map((track) => {
+        const { url: _url, cover, ...rest } = track;
+        return { ...rest, coverUrl: cover && /^https?:\/\//i.test(cover) ? cover : undefined };
+      });
+    const data = JSON.stringify({ version: STATE_VERSION, tracks: savedTracks, playlists } satisfies SavedState);
+    void invoke("save_library", { data }).catch(() => undefined);
+  }, [tracks, playlists, hydrated]);
 
   useEffect(() => {
     currentIdRef.current = currentId;

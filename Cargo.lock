@@ -4121,7 +4121,7 @@ dependencies = [
 
 [[package]]
 name = "vemsound"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "futures-util",
  "lofty",
@@ -4137,7 +4137,7 @@ dependencies = [
 
 [[package]]
 name = "vemsound-core"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "version-compare"
