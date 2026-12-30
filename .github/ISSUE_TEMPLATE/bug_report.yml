@@ -30,7 +30,7 @@ body:
     attributes:
       label: Версия приложения
       description: Версию видно в настройках.
-      placeholder: "0.2.2"
+      placeholder: "0.2.3"
     validations:
       required: true
   - type: dropdown

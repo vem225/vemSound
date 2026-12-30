@@ -4,6 +4,12 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версии следуют [семантическому версионированию](https://semver.org/lang/ru/).
 
+## [0.2.3] — 2026-12-31
+
+### Изменено
+
+- Установщик и деинсталлятор Windows оформлены в стиле приложения: тёмный фон, фирменные полосы эквалайзера, иконка vemSound, русские тексты страниц и приветствия.
+
 ## [0.2.2] — 2026-12-31
 
 ### Исправлено
@@ -54,6 +60,7 @@
 - Каталог свободной музыки Internet Archive (открытые лицензии).
 - Установщики Windows (NSIS, MSI) и подписанный APK.
 
+[0.2.3]: https://github.com/vem225/vemSound/releases/tag/v0.2.3
 [0.2.2]: https://github.com/vem225/vemSound/releases/tag/v0.2.2
 [0.2.1]: https://github.com/vem225/vemSound/releases/tag/v0.2.1
 [0.2.0]: https://github.com/vem225/vemSound/releases/tag/v0.2.0

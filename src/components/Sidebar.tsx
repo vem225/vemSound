@@ -108,7 +108,7 @@ export function Sidebar({ view, onNavigate }: Props) {
 
       <div className="sidebar-foot">
         <span>Бесплатно · без рекламы</span>
-        <span className="version">v0.2.2</span>
+        <span className="version">v0.2.3</span>
       </div>
     </aside>
   );
