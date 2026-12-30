@@ -1,10 +1,10 @@
 import type { ReactElement } from "react";
+import { useLanguage } from "../contexts/LanguageContext";
 
 export type ViewId = "library" | "online" | "playlists" | "equalizer" | "settings";
 
 type NavItem = {
   id: ViewId;
-  label: string;
   icon: ReactElement;
 };
 
@@ -22,7 +22,6 @@ const iconProps = {
 const NAV: NavItem[] = [
   {
     id: "library",
-    label: "Моя музыка",
     icon: (
       <svg {...iconProps}>
         <path d="M9 18V5l12-2v13" />
@@ -33,7 +32,6 @@ const NAV: NavItem[] = [
   },
   {
     id: "online",
-    label: "Из интернета",
     icon: (
       <svg {...iconProps}>
         <path d="M12 3v12" />
@@ -44,7 +42,6 @@ const NAV: NavItem[] = [
   },
   {
     id: "playlists",
-    label: "Плейлисты",
     icon: (
       <svg {...iconProps}>
         <path d="M4 6h12M4 11h12M4 16h8" />
@@ -54,7 +51,6 @@ const NAV: NavItem[] = [
   },
   {
     id: "equalizer",
-    label: "Эквалайзер",
     icon: (
       <svg {...iconProps}>
         <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3" />
@@ -64,7 +60,6 @@ const NAV: NavItem[] = [
   },
   {
     id: "settings",
-    label: "О плеере",
     icon: (
       <svg {...iconProps}>
         <circle cx="12" cy="12" r="9" />
@@ -80,6 +75,7 @@ type Props = {
 };
 
 export function Sidebar({ view, onNavigate }: Props) {
+  const { t } = useLanguage();
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -101,14 +97,14 @@ export function Sidebar({ view, onNavigate }: Props) {
             onClick={() => onNavigate(item.id)}
           >
             {item.icon}
-            <span>{item.label}</span>
+            <span>{t(`sidebar.${item.id}`)}</span>
           </button>
         ))}
       </nav>
 
       <div className="sidebar-foot">
-        <span>Бесплатно · без рекламы</span>
-        <span className="version">v0.2.3</span>
+        <span>{t("sidebar.freeNoAds")}</span>
+        <span className="version">v0.3.0</span>
       </div>
     </aside>
   );

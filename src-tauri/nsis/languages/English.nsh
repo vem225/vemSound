@@ -1,0 +1,1 @@
+LangString deleteAppData ${LANG_ENGLISH} "IMPORTANT: delete all app data (music, playlists, settings)"

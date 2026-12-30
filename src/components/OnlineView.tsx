@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Track } from "../lib/audio";
 import { trackFromPath } from "../lib/tracks";
+import { useLanguage } from "../contexts/LanguageContext";
 
 type DownloadResult = { path: string; fileName: string };
 
@@ -14,6 +15,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 export function OnlineView({ onTrackAdded }: Props) {
+  const { t } = useLanguage();
   const [url, setUrl] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMessage, setLinkMessage] = useState<string | null>(null);
@@ -22,7 +24,7 @@ export function OnlineView({ onTrackAdded }: Props) {
     const value = url.trim();
     if (!value || linkBusy) return;
     if (!isTauri()) {
-      setLinkMessage("Загрузка работает в приложении vemSound, а не в браузере.");
+      setLinkMessage(t("online.onlyApp"));
       return;
     }
     setLinkBusy(true);
@@ -30,10 +32,10 @@ export function OnlineView({ onTrackAdded }: Props) {
     try {
       const result = await invoke<DownloadResult>("download_track", { url: value });
       onTrackAdded(trackFromPath(result.path, result.fileName, "download"));
-      setLinkMessage(`Готово: ${result.fileName} добавлен в «Мою музыку».`);
+      setLinkMessage(t("online.done", { name: result.fileName }));
       setUrl("");
     } catch (error) {
-      setLinkMessage(errorText(error, "Не удалось скачать файл."));
+      setLinkMessage(errorText(error, t("online.fail")));
     } finally {
       setLinkBusy(false);
     }
@@ -42,15 +44,12 @@ export function OnlineView({ onTrackAdded }: Props) {
   return (
     <div className="online">
       <section className="card">
-        <h2>Скачать по прямой ссылке</h2>
-        <p className="muted">
-          Вставь прямую ссылку на аудиофайл (MP3, FLAC, OGG, OPUS, WAV, M4A). Файл сохранится в папку «Музыка /
-          vemSound» и появится в библиотеке. Скачивай только то, что разрешено законом или правообладателем.
-        </p>
+        <h2>{t("online.downloadTitle")}</h2>
+        <p className="muted">{t("online.downloadText")}</p>
         <div className="url-row">
           <input
             type="url"
-            placeholder="https://example.com/track.mp3"
+            placeholder={t("online.urlPlaceholder")}
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             onKeyDown={(event) => {
@@ -58,18 +57,18 @@ export function OnlineView({ onTrackAdded }: Props) {
             }}
           />
           <button type="button" className="btn primary" disabled={linkBusy || !url.trim()} onClick={() => void submitLink()}>
-            {linkBusy ? "Качаю..." : "Скачать"}
+            {linkBusy ? t("online.downloading") : t("online.download")}
           </button>
         </div>
         {linkMessage && <p className="notice">{linkMessage}</p>}
       </section>
 
       <section className="card muted-card">
-        <h2>Что поддерживается</h2>
+        <h2>{t("online.supported")}</h2>
         <ul className="plain-list">
-          <li>Прямые ссылки http и https на аудиофайлы.</li>
-          <li>Ограничение размера — 150 МБ на файл.</li>
-          <li>Ссылки на страницы и пиратские сайты не поддерживаются.</li>
+          <li>{t("online.supported.direct")}</li>
+          <li>{t("online.supported.limit")}</li>
+          <li>{t("online.supported.noPages")}</li>
         </ul>
       </section>
     </div>

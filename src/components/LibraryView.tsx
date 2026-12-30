@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Track } from "../lib/audio";
 import { baseName, formatDuration, localFileUrl, trackFromPath } from "../lib/tracks";
+import { useLanguage } from "../contexts/LanguageContext";
 
 type ScannedTrack = {
   path: string;
@@ -23,11 +24,14 @@ type Props = {
 };
 
 export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTracks, onSelectTrack, onRemoveTrack }: Props) {
+  const { t } = useLanguage();
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const listInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -52,7 +56,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
       if (!folder) return;
       const scanned = await invoke<ScannedTrack[]>("scan_folder", { path: folder });
       if (scanned.length === 0) {
-        setMessage("В этой папке не нашлось аудиофайлов.");
+        setMessage(t("library.noAudio"));
         return;
       }
       const added: Track[] = scanned.map((item) => {
@@ -68,11 +72,67 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
         };
       });
       onAddTracks(added);
-      setMessage(`Добавлено треков: ${added.length}.`);
+      setMessage(t("library.added", { n: added.length }));
     } catch (error) {
-      setMessage(typeof error === "string" ? error : "Не удалось просканировать папку.");
+      setMessage(typeof error === "string" ? error : t("library.scanFailed"));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const importList = async (file: File) => {
+    if (importing) return;
+    setImporting(true);
+    setMessage(null);
+    try {
+      const text = await file.text();
+      const lines = text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      let ok = 0;
+      let miss = 0;
+      const added: Track[] = [];
+      for (const line of lines) {
+        const parts = line.split(" - ");
+        const artist = (parts[0] || "").trim();
+        const title = (parts.slice(1).join(" - ") || "").trim();
+        if (!title) {
+          miss++;
+          continue;
+        }
+        try {
+          const items = await invoke<{ identifier: string; title: string; creator: string }[]>("search_archive", {
+            query: `${artist} ${title}`.trim(),
+          });
+          const first = items && items.length > 0 ? items[0] : null;
+          if (!first) {
+            miss++;
+            continue;
+          }
+          const tracks = await invoke<{ name: string; url: string }[]>("list_archive_tracks", { identifier: first.identifier });
+          const audio = tracks && tracks.length > 0 ? tracks[0] : null;
+          if (!audio) {
+            miss++;
+            continue;
+          }
+          const result = await invoke<{ path: string; fileName: string }>("download_archive_track", {
+            identifier: first.identifier,
+            name: audio.name,
+          });
+          const track = trackFromPath(result.path, result.fileName, "download");
+          added.push({ ...track, title: title || track.title, artist: artist || track.artist });
+          ok++;
+        } catch {
+          miss++;
+        }
+      }
+      if (added.length > 0) onAddTracks(added);
+      setMessage(t("library.importDone", { ok, total: lines.length, miss }));
+    } catch {
+      setMessage(t("library.importFailed"));
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -92,15 +152,18 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
     >
       <div className="library-actions">
         <button type="button" className="btn primary" onClick={() => filesInput.current?.click()}>
-          Добавить треки
+          {t("library.addTracks")}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={() => void addFolder()}>
-          {busy ? "Сканирую..." : "Добавить папку"}
+          {busy ? t("library.scanning") : t("library.addFolder")}
+        </button>
+        <button type="button" className="btn" disabled={importing} onClick={() => listInput.current?.click()}>
+          {importing ? t("library.importing") : t("library.importList")}
         </button>
         <input
           className="search-input"
           type="search"
-          placeholder="Поиск по названию, исполнителю, альбому"
+          placeholder={t("library.search")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -129,6 +192,17 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
             event.target.value = "";
           }}
         />
+        <input
+          ref={listInput}
+          type="file"
+          accept=".txt,text/plain"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importList(file);
+            event.target.value = "";
+          }}
+        />
       </div>
 
       {tracks.length === 0 ? (
@@ -140,16 +214,13 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
             <span />
             <span />
           </div>
-          <h2>Здесь пока тихо</h2>
-          <p>
-            Добавь свою музыку — файлы или папку. При сканировании папки плеер читает теги, длительность и обложки. Всё
-            остаётся на устройстве. Ненужный трек можно убрать из списка кнопкой «×».
-          </p>
+          <h2>{t("library.empty.title")}</h2>
+          <p>{t("library.empty.text")}</p>
         </div>
       ) : filtered.length === 0 ? (
         <div className="empty">
-          <h2>Ничего не найдено</h2>
-          <p>Попробуй другой запрос.</p>
+          <h2>{t("library.noResults.title")}</h2>
+          <p>{t("library.noResults.text")}</p>
         </div>
       ) : (
         <ul className="track-list">
@@ -183,8 +254,8 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
                 <button
                   type="button"
                   className="icon-btn"
-                  title="Удалить из медиатеки"
-                  aria-label={`Удалить ${track.title} из медиатеки`}
+                  title={t("library.remove")}
+                  aria-label={`${t("library.remove")} ${track.title}`}
                   onClick={() => onRemoveTrack(track.id)}
                 >
                   ×

@@ -10,16 +10,9 @@ import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { usePlayer } from "./hooks/usePlayer";
+import { useLanguage } from "./contexts/LanguageContext";
 import type { Track } from "./lib/audio";
 import { parseLyrics } from "./lib/lyrics";
-
-const TITLES: Record<ViewId, string> = {
-  library: "Моя музыка",
-  online: "Из интернета",
-  playlists: "Плейлисты",
-  equalizer: "Эквалайзер",
-  settings: "О плеере",
-};
 
 const EMPTY_LYRICS: LyricsState = { status: "idle", lines: [], synced: false };
 const VISUALIZER_KEY = "vemsound.visualizer";
@@ -42,6 +35,7 @@ export default function App() {
   const durationRef = useRef(0);
 
   const player = usePlayer();
+  const { t } = useLanguage();
   const currentTrack = player.currentTrack;
   const trackId = currentTrack?.id ?? null;
   durationRef.current = player.duration;
@@ -137,7 +131,7 @@ export default function App() {
 
       <main className="main">
         <header className="topbar">
-          <h1>{TITLES[view]}</h1>
+          <h1>{t(`app.title.${view}`)}</h1>
           {currentTrack && view !== "library" && <span className="topbar-track">{currentTrack.title}</span>}
         </header>
 

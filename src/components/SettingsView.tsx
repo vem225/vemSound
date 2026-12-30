@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { useLanguage } from "../contexts/LanguageContext";
 
 type UpdateInfo = {
   currentVersion: string;
@@ -21,7 +22,7 @@ type UpdateProgress = {
 
 type Phase = "idle" | "checking" | "latest" | "found" | "downloading" | "installing" | "error";
 
-const APP_VERSION = "0.2.3";
+const APP_VERSION = "0.3.0";
 
 function isAndroid(): boolean {
   return /Android/i.test(navigator.userAgent);
@@ -36,6 +37,7 @@ function formatMb(bytes: number): string {
 }
 
 function UpdateSection() {
+  const { t } = useLanguage();
   const [phase, setPhase] = useState<Phase>("idle");
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -69,7 +71,7 @@ function UpdateSection() {
     if (phase === "checking" || phase === "downloading" || phase === "installing") return;
     if (!isTauri()) {
       setPhase("error");
-      setMessage("Проверка обновлений работает в приложении vemSound.");
+      setMessage(t("online.onlyApp"));
       return;
     }
     setPhase("checking");
@@ -83,7 +85,7 @@ function UpdateSection() {
       setPhase(result.hasUpdate ? "found" : "latest");
     } catch (error) {
       setPhase("error");
-      setMessage(errorText(error, "Не удалось проверить обновления."));
+      setMessage(errorText(error, t("online.fail")));
     }
   };
 
@@ -102,7 +104,7 @@ function UpdateSection() {
     setMessage(null);
     setProgress(null);
     setLog([
-      `vemSound ${info.latestVersion}: начинаю загрузку`,
+      `vemSound ${info.latestVersion}: ${t("online.downloading")}`,
       `Файл: ${info.assetName ?? "установщик"}`,
       `Источник: ${info.assetUrl}`,
     ]);
@@ -117,7 +119,7 @@ function UpdateSection() {
       await invoke("install_update", { path });
     } catch (error) {
       setPhase("error");
-      setMessage(errorText(error, "Не удалось скачать обновление."));
+      setMessage(errorText(error, t("online.fail")));
       addLog(`Ошибка: ${errorText(error, "неизвестная ошибка")}`);
     }
   };
@@ -130,37 +132,36 @@ function UpdateSection() {
 
   return (
     <section className="card">
-      <h2>Обновления</h2>
+      <h2>{t("settings.checkUpdates")}</h2>
       <p className="muted">
-        Текущая версия: <span className="mono">{APP_VERSION}</span>. Проверка идёт по GitHub Releases проекта.
+        {t("settings.version")}: <span className="mono">{APP_VERSION}</span>.
       </p>
 
       <div className="update-row">
         <button type="button" className="btn primary" disabled={busy} onClick={() => void check()}>
-          {phase === "checking" ? "Проверяю..." : "Проверить обновления"}
+          {phase === "checking" ? t("settings.checking") : t("settings.checkUpdates")}
         </button>
         {info?.releaseUrl && (
           <button type="button" className="btn" disabled={busy} onClick={() => void openRelease()}>
-            Открыть на GitHub
+            {t("settings.openGithub")}
           </button>
         )}
       </div>
 
       {phase === "latest" && info && (
-        <p className="notice good">У тебя последняя версия: {info.latestVersion}.</p>
+        <p className="notice good">{t("settings.latest", { v: info.latestVersion })}</p>
       )}
 
       {phase === "found" && info && (
         <>
           <p className="notice">
-            Доступна версия {info.latestVersion}
+            {t("settings.available", { v: info.latestVersion })}
             {info.assetSize ? ` · ${formatMb(info.assetSize)}` : ""}.
           </p>
           {info.notes && <pre className="update-notes">{info.notes}</pre>}
           {isAndroid() ? (
             <p className="hint">
-              На Android обновление скачивается в браузере с GitHub: нажми «Открыть на GitHub», скачай APK и установи его
-              поверх старой версии.
+              {t("settings.androidHint")}
             </p>
           ) : (
             <button
@@ -169,7 +170,7 @@ function UpdateSection() {
               disabled={busy || !info.assetUrl}
               onClick={() => void downloadAndInstall()}
             >
-              {info.assetUrl ? `Скачать и установить ${info.latestVersion}` : "Нет установщика для твоей системы"}
+              {info.assetUrl ? t("settings.downloadInstall", { v: info.latestVersion }) : t("settings.noInstaller")}
             </button>
           )}
         </>
@@ -206,6 +207,7 @@ function UpdateSection() {
 }
 
 export function SettingsView() {
+  const { t, lang, setLang } = useLanguage();
   return (
     <div className="settings">
       <section className="card">
@@ -218,12 +220,12 @@ export function SettingsView() {
           </span>
           <div>
             <h2>vemSound {APP_VERSION}</h2>
-            <p className="muted">Бесплатный лёгкий плеер для Windows и Android. Открытый код, лицензия MIT.</p>
+            <p className="muted">{t("settings.about")}.</p>
           </div>
         </div>
         <div className="about-grid">
           <div>
-            <span className="about-key">Интерфейс</span>
+            <span className="about-key">UI</span>
             <span>React 19, TypeScript 5, Vite 7</span>
           </div>
           <div>
@@ -241,10 +243,22 @@ export function SettingsView() {
         </div>
       </section>
 
+      <section className="card">
+        <h2>{t("settings.language")}</h2>
+        <div className="update-row">
+          <button type="button" className={lang === "ru" ? "btn primary" : "btn"} onClick={() => setLang("ru")}>
+            {t("settings.language.ru")}
+          </button>
+          <button type="button" className={lang === "en" ? "btn primary" : "btn"} onClick={() => setLang("en")}>
+            {t("settings.language.en")}
+          </button>
+        </div>
+      </section>
+
       <UpdateSection />
 
       <section className="card">
-        <h2>Тексты и обложки</h2>
+        <h2>{t("settings.textsCovers")}</h2>
         <p className="muted">
           Тексты песен берутся из открытой базы LRCLIB (lrclib.net), синхронизированные строки подсвечиваются по ходу
           песни. Обложки, если их нет в файле, ищутся через публичный поиск iTunes, запасной вариант — Deezer. Всё это
@@ -253,7 +267,7 @@ export function SettingsView() {
       </section>
 
       <section className="card">
-        <h2>Правовая информация</h2>
+        <h2>{t("settings.legal")}</h2>
         <p className="muted">
           Краткая версия уведомления. Полный текст — в файле DISCLAIMER.md в репозитории проекта.
         </p>
@@ -273,7 +287,7 @@ export function SettingsView() {
       </section>
 
       <section className="card muted-card">
-        <h2>Ссылки</h2>
+        <h2>{t("settings.links")}</h2>
         <p>
           <a href="https://github.com/vem225/vemSound" target="_blank" rel="noreferrer">
             github.com/vem225/vemSound
