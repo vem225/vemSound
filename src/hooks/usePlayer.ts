@@ -251,6 +251,26 @@ export function usePlayer() {
     setTracks((prev) => prev.map((track) => (track.id === id && !track.cover ? { ...track, cover } : track)));
   }, []);
 
+  const removeTrack = useCallback(
+    (id: string) => {
+      setTracks((prev) => prev.filter((track) => track.id !== id));
+      setPlaylists((prev) =>
+        prev.map((playlist) =>
+          playlist.trackIds.includes(id)
+            ? { ...playlist, trackIds: playlist.trackIds.filter((item) => item !== id) }
+            : playlist,
+        ),
+      );
+      if (queueRef.current) {
+        queueRef.current = queueRef.current.filter((item) => item !== id);
+      }
+      if (currentIdRef.current === id) {
+        playTrack(null);
+      }
+    },
+    [playTrack],
+  );
+
   const getAnalyser = useCallback(() => engine.getAnalyser(), [engine]);
   const resumeContext = useCallback(() => engine.resumeContext(), [engine]);
 
@@ -350,6 +370,7 @@ export function usePlayer() {
     applyPreset,
     resetEq,
     setTrackCover,
+    removeTrack,
     getAnalyser,
     resumeContext,
     setRepeatMode,

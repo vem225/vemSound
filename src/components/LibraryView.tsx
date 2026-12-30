@@ -19,9 +19,10 @@ type Props = {
   onAddFiles: (files: FileList | File[]) => void;
   onAddTracks: (tracks: Track[]) => void;
   onSelectTrack: (id: string) => void;
+  onRemoveTrack: (id: string) => void;
 };
 
-export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTracks, onSelectTrack }: Props) {
+export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTracks, onSelectTrack, onRemoveTrack }: Props) {
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -141,7 +142,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
           <h2>Здесь пока тихо</h2>
           <p>
             Добавь свою музыку — файлы или папку. При сканировании папки плеер читает теги, длительность и обложки. Всё
-            остаётся на устройстве.
+            остаётся на устройстве. Ненужный трек можно убрать из списка кнопкой «×».
           </p>
         </div>
       ) : filtered.length === 0 ? (
@@ -154,7 +155,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
           {filtered.map((track, index) => {
             const active = track.id === currentId;
             return (
-              <li key={track.id}>
+              <li key={track.id} className="library-track-row">
                 <button
                   type="button"
                   className={active ? "track active" : "track"}
@@ -177,6 +178,15 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
                   </span>
                   <span className="track-duration">{formatDuration(track.duration)}</span>
                   <span className="track-ext">{track.fileName.split(".").pop()?.toUpperCase() ?? ""}</span>
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Удалить из медиатеки"
+                  aria-label={`Удалить ${track.title} из медиатеки`}
+                  onClick={() => onRemoveTrack(track.id)}
+                >
+                  ×
                 </button>
               </li>
             );

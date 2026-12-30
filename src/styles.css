@@ -1889,6 +1889,19 @@ button.cover:disabled {
   gap: 8px;
 }
 
+/* ---------- library track rows ---------- */
+
+.library-track-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.library-track-row .track {
+  flex: 1;
+  min-width: 0;
+}
+
 .playlist-track-row {
   display: flex;
   align-items: center;

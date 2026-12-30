@@ -149,6 +149,7 @@ export default function App() {
               onAddFiles={player.addFiles}
               onAddTracks={player.addTracks}
               onSelectTrack={player.selectTrack}
+              onRemoveTrack={player.removeTrack}
             />
           )}
           {view === "online" && <OnlineView onTrackAdded={handleAddedTrack} />}
