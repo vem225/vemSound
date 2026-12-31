@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Track } from "../lib/audio";
 import { baseName, formatDuration, localFileUrl, trackFromPath } from "../lib/tracks";
 import { useLanguage } from "../contexts/LanguageContext";
-import { openImportWindow } from "../lib/importWindow";
+
 
 type ScannedTrack = {
   path: string;
@@ -79,10 +79,6 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
     }
   };
 
-  const openImport = () => {
-    void openImportWindow();
-  };
-
   return (
     <div
       className={dragging ? "library dragging" : "library"}
@@ -103,9 +99,6 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
         </button>
         <button type="button" className="btn" disabled={busy} onClick={() => void addFolder()}>
           {busy ? t("library.scanning") : t("library.addFolder")}
-        </button>
-        <button type="button" className="btn" onClick={() => void openImport()}>
-          {t("library.importList")}
         </button>
         <input
           className="search-input"

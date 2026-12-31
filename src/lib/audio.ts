@@ -30,6 +30,7 @@ export type EngineEvents = {
 export class AudioEngine {
   private audio: HTMLAudioElement;
   private context: AudioContext | null = null;
+  private chainDisabled = false;
   private filters: BiquadFilterNode[] = [];
   private analyserNode: AnalyserNode | null = null;
   private gains: number[] = Array<number>(NUM_BANDS).fill(0);
@@ -39,6 +40,9 @@ export class AudioEngine {
   constructor() {
     this.audio = new Audio();
     this.audio.preload = "metadata";
+    // The asset protocol answers with the window origin, so request CORS to
+    // allow Web Audio (equalizer, visualizer) to read the samples.
+    this.audio.crossOrigin = "anonymous";
   }
 
   bind(events: EngineEvents): void {
@@ -60,28 +64,36 @@ export class AudioEngine {
   }
 
   private ensureChain(): void {
-    if (this.context) return;
-    const context = new AudioContext();
-    const source = context.createMediaElementSource(this.audio);
-    let node: AudioNode = source;
-    for (const hz of EQ_FREQUENCIES) {
-      const filter = context.createBiquadFilter();
-      filter.type = "peaking";
-      filter.frequency.value = hz;
-      filter.Q.value = 1.1;
-      filter.gain.value = 0;
-      node.connect(filter);
-      node = filter;
-      this.filters.push(filter);
+    if (this.context || this.chainDisabled) return;
+    try {
+      const context = new AudioContext();
+      const source = context.createMediaElementSource(this.audio);
+      let node: AudioNode = source;
+      for (const hz of EQ_FREQUENCIES) {
+        const filter = context.createBiquadFilter();
+        filter.type = "peaking";
+        filter.frequency.value = hz;
+        filter.Q.value = 1.1;
+        filter.gain.value = 0;
+        node.connect(filter);
+        node = filter;
+        this.filters.push(filter);
+      }
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.78;
+      node.connect(analyser);
+      analyser.connect(context.destination);
+      this.analyserNode = analyser;
+      this.context = context;
+      this.applyFilters();
+    } catch (error) {
+      this.chainDisabled = true;
+      this.filters = [];
+      this.analyserNode = null;
+      this.context = null;
+      console.error("Audio chain disabled:", error);
     }
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 256;
-    analyser.smoothingTimeConstant = 0.78;
-    node.connect(analyser);
-    analyser.connect(context.destination);
-    this.analyserNode = analyser;
-    this.context = context;
-    this.applyFilters();
   }
 
   /** Analyser for the music visualizer. Null until the first play. */
