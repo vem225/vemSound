@@ -6,7 +6,7 @@ import { useLanguage } from "../contexts/LanguageContext";
 
 type Phase = "idle" | "checking" | "latest" | "found" | "downloading" | "installing" | "error";
 
-const APP_VERSION = "0.3.1";
+const APP_VERSION = "0.3.6";
 
 function isAndroid(): boolean {
   return /Android/i.test(navigator.userAgent);
