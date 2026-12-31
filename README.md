@@ -29,6 +29,14 @@
 - 🔄 **Автообновления** — на Windows приложение проверяет GitHub Releases, скачивает установщик с прогрессом и запускает его. На Android открывает страницу релиза.
 - 🎼 **Форматы** — MP3, FLAC, OGG, OPUS, WAV, M4A/AAC.
 
+## Скриншоты
+
+<p align="center">
+  <img src="docs/screenshot-main.png" width="32%" alt="Моя музыка">
+  <img src="docs/screenshot-equalizer.png" width="32%" alt="Эквалайзер">
+  <img src="docs/screenshot-settings.png" width="32%" alt="О плеере">
+</p>
+
 ## Скачать
 
 Готовые сборки лежат на странице [релизов](https://github.com/vem225/vemSound/releases/latest).
