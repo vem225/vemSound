@@ -14,11 +14,22 @@ import { usePlayer } from "./hooks/usePlayer";
 import { listen } from "@tauri-apps/api/event";
 import { useLanguage } from "./contexts/LanguageContext";
 import type { Track } from "./lib/audio";
+import type { VisualizerMode, VisualizerEffects } from "./components/Visualizer";
 import { parseLyrics } from "./lib/lyrics";
 
 const EMPTY_LYRICS: LyricsState = { status: "idle", lines: [], synced: false };
 const IS_IMPORT_WINDOW = new URLSearchParams(window.location.search).get("import") === "1";
 const VISUALIZER_KEY = "vemsound.visualizer";
+const VISUALIZER_MODE_KEY = "vemsound.visualizer.mode";
+const VISUALIZER_EFFECTS_KEY = "vemsound.visualizer.effects";
+const DEFAULT_VISUALIZER_EFFECTS: VisualizerEffects = {
+  clouds: true,
+  bars: true,
+  wave: true,
+  particles: true,
+  glow: true,
+  mirror: false,
+};
 
 type LyricsResponse = { synced: string | null; plain: string | null };
 
@@ -31,6 +42,23 @@ export default function App() {
     } catch {
       return true;
     }
+  });
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(() => {
+    try {
+      const saved = localStorage.getItem(VISUALIZER_MODE_KEY);
+      return (saved as VisualizerMode) || "bars";
+    } catch {
+      return "bars";
+    }
+  });
+  const [visualizerEffects, setVisualizerEffects] = useState<VisualizerEffects>(() => {
+    try {
+      const saved = localStorage.getItem(VISUALIZER_EFFECTS_KEY);
+      if (saved) return { ...DEFAULT_VISUALIZER_EFFECTS, ...JSON.parse(saved) };
+    } catch {
+      // ignore
+    }
+    return DEFAULT_VISUALIZER_EFFECTS;
   });
   const [lyrics, setLyrics] = useState<LyricsState>(EMPTY_LYRICS);
   const lyricsCache = useRef(new Map<string, LyricsState>());
@@ -68,6 +96,20 @@ export default function App() {
       // storage may be unavailable; the toggle still works for this session
     }
   }, [visualizer]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(VISUALIZER_MODE_KEY, visualizerMode);
+    } catch {
+      // ignore
+    }
+  }, [visualizerMode]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(VISUALIZER_EFFECTS_KEY, JSON.stringify(visualizerEffects));
+    } catch {
+      // ignore
+    }
+  }, [visualizerEffects]);
 
   // Lyrics: synced lines from LRCLIB, cached per track.
   useEffect(() => {
@@ -236,11 +278,19 @@ export default function App() {
           duration={player.duration || currentTrack.duration || 0}
           lyrics={lyrics}
           visualizer={visualizer}
+          visualizerMode={visualizerMode}
+          visualizerEffects={visualizerEffects}
+          volume={player.volume}
           repeatMode={player.repeatMode}
           shuffle={player.shuffle}
           onCycleRepeat={player.cycleRepeat}
           onToggleShuffle={player.toggleShuffle}
           onToggleVisualizer={() => setVisualizer((value) => !value)}
+          onVisualizerMode={setVisualizerMode}
+          onToggleVisualizerEffect={(key) =>
+            setVisualizerEffects((prev) => ({ ...prev, [key]: !prev[key] }))
+          }
+          onVolume={player.setVolume}
           getAnalyser={player.getAnalyser}
           onClose={() => setNowOpen(false)}
           onTogglePlay={player.togglePlay}

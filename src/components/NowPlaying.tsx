@@ -3,7 +3,7 @@ import type { RepeatMode } from "../hooks/usePlayer";
 import type { Track } from "../lib/audio";
 import { activeLineIndex, lineProgress, type LyricLine } from "../lib/lyrics";
 import { formatDuration } from "../lib/tracks";
-import { Visualizer } from "./Visualizer";
+import { Visualizer, type VisualizerMode, type VisualizerEffects } from "./Visualizer";
 
 export type LyricsState = {
   status: "idle" | "loading" | "ready" | "empty" | "error";
@@ -19,11 +19,17 @@ type Props = {
   duration: number;
   lyrics: LyricsState;
   visualizer: boolean;
+  visualizerMode: VisualizerMode;
+  visualizerEffects: VisualizerEffects;
+  volume: number;
   repeatMode: RepeatMode;
   shuffle: boolean;
   onCycleRepeat: () => void;
   onToggleShuffle: () => void;
   onToggleVisualizer: () => void;
+  onVisualizerMode: (mode: VisualizerMode) => void;
+  onToggleVisualizerEffect: (key: keyof VisualizerEffects) => void;
+  onVolume: (value: number) => void;
   getAnalyser: () => AnalyserNode | null;
   onClose: () => void;
   onTogglePlay: () => void;
@@ -52,11 +58,17 @@ export function NowPlaying({
   duration,
   lyrics,
   visualizer,
+  visualizerMode,
+  visualizerEffects,
+  volume,
   repeatMode,
   shuffle,
   onCycleRepeat,
   onToggleShuffle,
   onToggleVisualizer,
+  onVisualizerMode,
+  onToggleVisualizerEffect,
+  onVolume,
   getAnalyser,
   onClose,
   onTogglePlay,
@@ -99,7 +111,7 @@ export function NowPlaying({
   return (
     <section className="now-playing" aria-label="Сейчас играет">
       <div className="np-backdrop" style={coverStyle} aria-hidden="true" />
-      <Visualizer getAnalyser={getAnalyser} playing={isPlaying} enabled={visualizer} />
+      <Visualizer getAnalyser={getAnalyser} playing={isPlaying} enabled={visualizer} mode={visualizerMode} effects={visualizerEffects} />
 
       <header className="np-top">
         <button type="button" className="np-btn" onClick={onClose} aria-label="Свернуть">
@@ -153,6 +165,22 @@ export function NowPlaying({
             <span>{formatTime(duration || track.duration || 0)}</span>
           </div>
 
+          <div className="np-volume">
+            <svg {...svg} width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M4 9v6h4l5 4V5L8 9zM16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
+            </svg>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={volume}
+              style={{ ["--progress" as string]: `${volume * 100}%` }}
+              onChange={(event) => onVolume(Number(event.target.value))}
+              aria-label="Громкость"
+            />
+          </div>
+
           <div className="np-controls">
             <button
               type="button"
@@ -204,6 +232,44 @@ export function NowPlaying({
               </svg>
             </button>
           </div>
+
+          {visualizer && (
+            <div className="np-visualizer-settings">
+              <label className="np-vs-row">
+                <span>Режим светомузыки</span>
+                <select value={visualizerMode} onChange={(event) => onVisualizerMode(event.target.value as VisualizerMode)}>
+                  <option value="bars">Бары</option>
+                  <option value="wave">Волна</option>
+                  <option value="circle">Круг</option>
+                  <option value="particles">Частицы</option>
+                  <option value="clouds">Облака</option>
+                  <option value="spectrum">Спектр</option>
+                  <option value="pulse">Пульс</option>
+                </select>
+              </label>
+              <div className="np-effects">
+                {(
+                  [
+                    ["clouds", "Облака"],
+                    ["bars", "Бары"],
+                    ["wave", "Волна"],
+                    ["particles", "Частицы"],
+                    ["glow", "Свечение"],
+                    ["mirror", "Отражение"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="np-effect">
+                    <input
+                      type="checkbox"
+                      checked={visualizerEffects[key]}
+                      onChange={() => onToggleVisualizerEffect(key)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="np-lyrics-wrap">

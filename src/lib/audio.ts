@@ -119,6 +119,10 @@ export class AudioEngine {
       this.audio.removeAttribute("src");
       return;
     }
+    // Blob/data URLs are same-origin; forcing CORS there can make the Android
+    // WebView refuse to play them, so only request CORS for real remote/asset URLs.
+    const needsCors = !track.url.startsWith("blob:") && !track.url.startsWith("data:");
+    this.audio.crossOrigin = needsCors ? "anonymous" : null;
     this.audio.src = track.url;
     this.audio.load();
   }

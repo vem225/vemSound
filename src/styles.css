@@ -1507,6 +1507,82 @@ button.cover:disabled {
   gap: 16px;
 }
 
+.np-volume {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(260px, 100%);
+  margin-top: 6px;
+}
+
+.np-volume input {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(139, 92, 246, 0.9) 0%,
+    rgba(34, 211, 238, 0.7) var(--progress, 0%),
+    rgba(255, 255, 255, 0.12) var(--progress, 0%)
+  );
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.np-volume input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.35);
+  cursor: pointer;
+}
+
+.np-visualizer-settings {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.np-vs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: rgba(230, 230, 245, 0.85);
+}
+
+.np-vs-row select {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+.np-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.np-effect {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(230, 230, 245, 0.8);
+  cursor: pointer;
+}
+
 .np-icon {
   display: grid;
   place-items: center;
