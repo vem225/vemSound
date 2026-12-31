@@ -21,7 +21,10 @@ export function baseName(path: string): string {
 
 /** Local file URL that works inside Tauri (asset protocol). */
 export function localFileUrl(path: string): string {
-  return isTauri() ? convertFileSrc(path) : path;
+  if (!isTauri()) return path;
+  // The "v" query keeps the browser from reusing a cached no-CORS response
+  // from older app versions, which would make Web Audio output silence.
+  return `${convertFileSrc(path)}?v=1`;
 }
 
 /** Builds a library track from a file saved on disk. */
