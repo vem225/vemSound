@@ -179,6 +179,9 @@ export function usePlayer() {
         }
       },
       onPlayState: setIsPlaying,
+      onError: (message) => {
+        console.error("Playback error:", message);
+      },
     });
   }, [engine, playTrack, getQueue]);
 

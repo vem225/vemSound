@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { EqualizerView } from "./components/EqualizerView";
+import { ImportView } from "./components/ImportView";
 import { LibraryView } from "./components/LibraryView";
 import { NowPlaying, type LyricsState } from "./components/NowPlaying";
 import { OnlineView } from "./components/OnlineView";
@@ -10,11 +11,13 @@ import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { usePlayer } from "./hooks/usePlayer";
+import { listen } from "@tauri-apps/api/event";
 import { useLanguage } from "./contexts/LanguageContext";
 import type { Track } from "./lib/audio";
 import { parseLyrics } from "./lib/lyrics";
 
 const EMPTY_LYRICS: LyricsState = { status: "idle", lines: [], synced: false };
+const IS_IMPORT_WINDOW = new URLSearchParams(window.location.search).get("import") === "1";
 const VISUALIZER_KEY = "vemsound.visualizer";
 
 type LyricsResponse = { synced: string | null; plain: string | null };
@@ -35,6 +38,24 @@ export default function App() {
   const durationRef = useRef(0);
 
   const player = usePlayer();
+  const addTracksRef = useRef(player.addTracks);
+  useEffect(() => {
+    addTracksRef.current = player.addTracks;
+  }, [player.addTracks]);
+
+  useEffect(() => {
+    if (IS_IMPORT_WINDOW || !isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    void listen<{ tracks?: Track[] }>("import:completed", (event) => {
+      const tracks = event.payload?.tracks;
+      if (tracks && tracks.length > 0) addTracksRef.current(tracks);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
   const { t } = useLanguage();
   const currentTrack = player.currentTrack;
   const trackId = currentTrack?.id ?? null;
@@ -124,6 +145,10 @@ export default function App() {
     setNowOpen(true);
     void player.resumeContext();
   };
+
+  if (IS_IMPORT_WINDOW) {
+    return <ImportView />;
+  }
 
   return (
     <div className="app">

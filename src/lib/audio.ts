@@ -19,6 +19,7 @@ export type EngineEvents = {
   onTime: (time: number, duration: number) => void;
   onEnded: () => void;
   onPlayState: (playing: boolean) => void;
+  onError?: (message: string) => void;
 };
 
 /**
@@ -33,6 +34,7 @@ export class AudioEngine {
   private analyserNode: AnalyserNode | null = null;
   private gains: number[] = Array<number>(NUM_BANDS).fill(0);
   private eqEnabled = false;
+  private events: EngineEvents | null = null;
 
   constructor() {
     this.audio = new Audio();
@@ -40,6 +42,7 @@ export class AudioEngine {
   }
 
   bind(events: EngineEvents): void {
+    this.events = events;
     this.audio.addEventListener("timeupdate", () => {
       events.onTime(this.audio.currentTime, Number.isFinite(this.audio.duration) ? this.audio.duration : 0);
     });
@@ -49,6 +52,11 @@ export class AudioEngine {
     this.audio.addEventListener("ended", events.onEnded);
     this.audio.addEventListener("play", () => events.onPlayState(true));
     this.audio.addEventListener("pause", () => events.onPlayState(false));
+    this.audio.addEventListener("error", () => {
+      const mediaError = this.audio.error;
+      const message = mediaError ? `Код ${mediaError.code}: ${mediaError.message || "ошибка воспроизведения"}` : "Ошибка воспроизведения";
+      events.onError?.(message);
+    });
   }
 
   private ensureChain(): void {
@@ -104,10 +112,19 @@ export class AudioEngine {
   }
 
   async play(): Promise<void> {
-    if (!this.audio.src) return;
-    this.ensureChain();
-    if (this.context?.state === "suspended") await this.context.resume();
-    await this.audio.play();
+    if (!this.audio.src) {
+      this.events?.onError?.("Пустой адрес трека");
+      return;
+    }
+    try {
+      this.ensureChain();
+      if (this.context?.state === "suspended") await this.context.resume();
+      await this.audio.play();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.events?.onError?.(message || "Не удалось воспроизвести трек");
+      throw error;
+    }
   }
 
   pause(): void {
