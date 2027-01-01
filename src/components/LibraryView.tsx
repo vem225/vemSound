@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Track } from "../lib/audio";
+import type { ImportProgress, ImportResult } from "../hooks/usePlayer";
 import { baseName, formatDuration, localFileUrl, trackFromPath } from "../lib/tracks";
 import { useLanguage } from "../contexts/LanguageContext";
 
@@ -18,33 +20,65 @@ type Props = {
   tracks: Track[];
   currentId: string | null;
   isPlaying: boolean;
-  onAddFiles: (files: FileList | File[]) => void;
+  onAddFiles: (files: FileList | File[]) => Promise<ImportResult>;
+  importProgress: ImportProgress | null;
   onAddTracks: (tracks: Track[]) => void;
   onSelectTrack: (id: string) => void;
   onRemoveTrack: (id: string) => void;
 };
 
-export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTracks, onSelectTrack, onRemoveTrack }: Props) {
+export function LibraryView({
+  tracks,
+  currentId,
+  isPlaying,
+  onAddFiles,
+  importProgress,
+  onAddTracks,
+  onSelectTrack,
+  onRemoveTrack,
+}: Props) {
   const { t } = useLanguage();
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [scan, setScan] = useState<{ done: number; total: number } | null>(null);
 
-  // Focus the search field when the user presses "/" anywhere in the app.
+  // Progress of reading tags on the computer (files or folder).
   useEffect(() => {
-    const focusSearch = () => {
-      const input = searchInput.current;
-      if (!input) return;
-      input.focus();
-      input.select();
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void listen<{ done: number; total: number }>("scan:progress", (event) => setScan(event.payload))
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unlisten?.();
     };
-    window.addEventListener("vemsound:focus-search", focusSearch);
-    return () => window.removeEventListener("vemsound:focus-search", focusSearch);
   }, []);
+
+  const importing = Boolean(importProgress);
+
+  const addFromFiles = async (files: FileList) => {
+    setMessage(null);
+    try {
+      const result = await onAddFiles(files);
+      if (result.added === 0 && result.failed === 0) return;
+      setMessage(
+        result.failed > 0
+          ? t("library.importDoneFailed", { ok: result.added, failed: result.failed })
+          : t("library.added", { n: result.added }),
+      );
+    } catch {
+      setMessage(t("library.scanFailed"));
+    }
+  };
 
   const addFiles = async () => {
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -54,6 +88,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
     }
     setBusy(true);
     setMessage(null);
+    setScan(null);
     try {
       const scanned = await invoke<ScannedTrack[]>("pick_audio_files");
       if (!scanned || scanned.length === 0) return;
@@ -75,6 +110,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
       setMessage(typeof error === "string" ? error : t("library.scanFailed"));
     } finally {
       setBusy(false);
+      setScan(null);
     }
   };
 
@@ -95,6 +131,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
     }
     setBusy(true);
     setMessage(null);
+    setScan(null);
     try {
       const folder = await invoke<string | null>("pick_music_folder");
       if (!folder) return;
@@ -121,8 +158,12 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
       setMessage(typeof error === "string" ? error : t("library.scanFailed"));
     } finally {
       setBusy(false);
+      setScan(null);
     }
   };
+
+  const importPercent = importProgress && importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0;
+  const scanPercent = scan && scan.total > 0 ? Math.round((scan.done / scan.total) * 100) : 0;
 
   return (
     <div
@@ -135,33 +176,24 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
       onDrop={(event) => {
         event.preventDefault();
         setDragging(false);
-        if (event.dataTransfer.files.length > 0) onAddFiles(event.dataTransfer.files);
+        if (event.dataTransfer.files.length > 0) void addFromFiles(event.dataTransfer.files);
       }}
     >
       <div className="library-actions">
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void addFiles()}>
-          {t("library.addTracks")}
+        <button type="button" className="btn primary" disabled={busy || importing} onClick={() => void addFiles()}>
+          {importing ? t("library.adding") : t("library.addTracks")}
         </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void addFolder()}>
+        <button type="button" className="btn" disabled={busy || importing} onClick={() => void addFolder()}>
           {busy ? t("library.scanning") : t("library.addFolder")}
         </button>
         <div className="search-wrap">
           <input
-            ref={searchInput}
             className="search-input"
             type="search"
             placeholder={t("library.search")}
             value={query}
-            title="Поиск (клавиша /)"
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setQuery("");
-                event.currentTarget.blur();
-              }
-            }}
           />
-          <kbd className="search-kbd">/</kbd>
         </div>
         {message && <span className="hint">{message}</span>}
 
@@ -172,7 +204,7 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
           multiple
           hidden
           onChange={(event) => {
-            if (event.target.files) onAddFiles(event.target.files);
+            if (event.target.files) void addFromFiles(event.target.files);
             event.target.value = "";
           }}
         />
@@ -184,11 +216,34 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
           hidden
           {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
           onChange={(event) => {
-            if (event.target.files) onAddFiles(event.target.files);
+            if (event.target.files) void addFromFiles(event.target.files);
             event.target.value = "";
           }}
         />
       </div>
+
+      {importProgress && (
+        <div className="import-progress" role="status" aria-live="polite">
+          <div className="import-progress-head">
+            <span>{t("library.importingProgress", { done: importProgress.done, total: importProgress.total })}</span>
+            <span className="hint">{importProgress.current}</span>
+          </div>
+          <div className="import-bar">
+            <span style={{ width: `${importPercent}%` }} />
+          </div>
+        </div>
+      )}
+
+      {!importProgress && scan && scan.total > 0 && (
+        <div className="import-progress" role="status" aria-live="polite">
+          <div className="import-progress-head">
+            <span>{t("library.scanProgress", { done: scan.done, total: scan.total })}</span>
+          </div>
+          <div className="import-bar">
+            <span style={{ width: `${scanPercent}%` }} />
+          </div>
+        </div>
+      )}
 
       {tracks.length === 0 ? (
         <div className="empty">

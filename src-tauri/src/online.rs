@@ -251,6 +251,21 @@ fn import_target(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+pub struct ImportFile {
+    file: std::fs::File,
+    size: u64,
+}
+
+/// Open import files, so each chunk is written without reopening the path.
+#[derive(Default)]
+pub struct ImportState(std::sync::Mutex<std::collections::HashMap<String, ImportFile>>);
+
+fn remove_import(app: &AppHandle, path: &str) {
+    if let Ok(mut map) = app.state::<ImportState>().0.lock() {
+        map.remove(path);
+    }
+}
+
 /// Starts saving an audio file sent from the web view into the music folder.
 /// Used on Android: a picked file has no stable path for the next app launch,
 /// so it is copied to app storage and stays in the library after restart.
@@ -267,9 +282,21 @@ pub fn import_audio_begin(app: AppHandle, file_name: String) -> Result<ImportSta
     }
     let dir = music_dir(&app)?;
     let target = unique_path(&dir, &name);
-    std::fs::File::create(&target).map_err(|error| format!("Не удалось создать файл: {error}"))?;
+    let file = std::fs::File::create(&target).map_err(|error| format!("Не удалось создать файл: {error}"))?;
+    let key = target.to_string_lossy().to_string();
+    {
+        let state = app.state::<ImportState>();
+        let mut map = state.0.lock().map_err(|_| "Не удалось открыть файл.".to_string())?;
+        map.insert(
+            key.clone(),
+            ImportFile {
+                file,
+                size: 0,
+            },
+        );
+    }
     Ok(ImportStart {
-        path: target.to_string_lossy().to_string(),
+        path: key,
         file_name: name,
     })
 }
@@ -279,7 +306,6 @@ pub fn import_audio_begin(app: AppHandle, file_name: String) -> Result<ImportSta
 pub async fn import_audio_chunk(app: AppHandle, path: String, data_base64: String) -> Result<(), String> {
     use base64::Engine as _;
     use std::io::Write;
-    let target = import_target(&app, &path)?;
     let encoded = data_base64.trim();
     if encoded.is_empty() {
         return Ok(());
@@ -290,21 +316,36 @@ pub async fn import_audio_chunk(app: AppHandle, path: String, data_base64: Strin
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded.as_bytes())
         .map_err(|_| "Не удалось прочитать данные файла.".to_string())?;
-    let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-    if size + bytes.len() as u64 > MAX_BYTES {
+    let state = app.state::<ImportState>();
+    let mut map = state.0.lock().map_err(|_| "Не удалось открыть файл.".to_string())?;
+    if !map.contains_key(&path) {
+        // No open handle (for example after a restart): reopen after a path check.
+        let target = import_target(&app, &path)?;
+        let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&target)
+            .map_err(|error| format!("Не удалось открыть файл: {error}"))?;
+        map.insert(path.clone(), ImportFile { file, size });
+    }
+    let entry = map
+        .get_mut(&path)
+        .ok_or_else(|| "Не удалось открыть файл.".to_string())?;
+    if entry.size + bytes.len() as u64 > MAX_BYTES {
         return Err("Файл больше 150 МБ — слишком большой для загрузки.".to_string());
     }
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&target)
-        .map_err(|error| format!("Не удалось открыть файл: {error}"))?;
-    file.write_all(&bytes).map_err(|error| format!("Ошибка записи файла: {error}"))?;
+    entry
+        .file
+        .write_all(&bytes)
+        .map_err(|error| format!("Ошибка записи файла: {error}"))?;
+    entry.size += bytes.len() as u64;
     Ok(())
 }
 
 /// Finishes a chunked import and returns the saved file.
 #[tauri::command]
 pub fn import_audio_finish(app: AppHandle, path: String) -> Result<DownloadResult, String> {
+    remove_import(&app, &path);
     let target = import_target(&app, &path)?;
     let size = std::fs::metadata(&target)
         .map(|meta| meta.len())
@@ -326,6 +367,7 @@ pub fn import_audio_finish(app: AppHandle, path: String) -> Result<DownloadResul
 /// Deletes an unfinished import file.
 #[tauri::command]
 pub fn import_audio_cancel(app: AppHandle, path: String) -> Result<(), String> {
+    remove_import(&app, &path);
     let target = import_target(&app, &path)?;
     let _ = std::fs::remove_file(&target);
     Ok(())

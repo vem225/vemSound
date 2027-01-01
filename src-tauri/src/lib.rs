@@ -151,6 +151,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(EqState::default())
+        .manage(online::ImportState::default())
         .invoke_handler(tauri::generate_handler![
             list_eq_presets,
             get_equalizer,

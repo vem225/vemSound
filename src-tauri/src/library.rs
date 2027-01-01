@@ -12,7 +12,7 @@ use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const AUDIO_EXTS: [&str; 8] = ["mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "oga"];
 const MAX_TRACKS: usize = 5000;
@@ -28,6 +28,17 @@ pub struct ScannedTrack {
     pub album: Option<String>,
     pub duration: f64,
     pub cover: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanProgress {
+    done: usize,
+    total: usize,
+}
+
+fn emit_progress(app: &AppHandle, done: usize, total: usize) {
+    let _ = app.emit("scan:progress", ScanProgress { done, total });
 }
 
 fn is_audio(path: &Path) -> bool {
@@ -138,9 +149,18 @@ pub async fn pick_audio_files(app: AppHandle) -> Result<Vec<ScannedTrack>, Strin
         .map_err(|error| format!("Не удалось открыть окно выбора: {error}"))?;
         let Some(files) = files else { return Ok(Vec::new()); };
         let app_handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || files.iter().map(|path| read_track(&app_handle, path)).collect())
-            .await
-            .map_err(|error| format!("Ошибка чтения файлов: {error}"))
+        tauri::async_runtime::spawn_blocking(move || {
+            let total = files.len();
+            emit_progress(&app_handle, 0, total);
+            let mut tracks = Vec::with_capacity(total);
+            for (index, path) in files.iter().enumerate() {
+                tracks.push(read_track(&app_handle, path));
+                emit_progress(&app_handle, index + 1, total);
+            }
+            tracks
+        })
+        .await
+        .map_err(|error| format!("Ошибка чтения файлов: {error}"))
     }
     #[cfg(mobile)]
     {
@@ -183,7 +203,7 @@ pub async fn scan_folder(app: AppHandle, path: String) -> Result<Vec<ScannedTrac
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-        let mut tracks = Vec::new();
+        let mut paths: Vec<PathBuf> = Vec::new();
         let mut queue = VecDeque::from([root]);
 
         while let Some(dir) = queue.pop_front() {
@@ -197,12 +217,23 @@ pub async fn scan_folder(app: AppHandle, path: String) -> Result<Vec<ScannedTrac
                 if entry_path.is_dir() {
                     queue.push_back(entry_path);
                 } else if is_audio(&entry_path) {
-                    tracks.push(read_track(&app, &entry_path));
-                    if tracks.len() >= MAX_TRACKS {
-                        return Ok(tracks);
+                    paths.push(entry_path);
+                    if paths.len() >= MAX_TRACKS {
+                        break;
                     }
                 }
             }
+            if paths.len() >= MAX_TRACKS {
+                break;
+            }
+        }
+
+        let total = paths.len();
+        emit_progress(&app, 0, total);
+        let mut tracks = Vec::with_capacity(total);
+        for (index, path) in paths.iter().enumerate() {
+            tracks.push(read_track(&app, path));
+            emit_progress(&app, index + 1, total);
         }
 
         Ok(tracks)

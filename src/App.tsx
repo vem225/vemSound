@@ -90,7 +90,6 @@ export default function App() {
   const lyricsCache = useRef(new Map<string, LyricsState>());
   const coverTried = useRef(new Set<string>());
   const durationRef = useRef(0);
-  const lastVolumeRef = useRef(0.9);
 
   const player = usePlayer();
   const addTracksRef = useRef(player.addTracks);
@@ -114,14 +113,8 @@ export default function App() {
 
   // Tray menu actions: play/pause, next, previous.
   const playerRef = useRef(player);
-  const viewRef = useRef(view);
-  const nowOpenRef = useRef(nowOpen);
-  const miniRef = useRef(mini);
   useEffect(() => {
     playerRef.current = player;
-    viewRef.current = view;
-    nowOpenRef.current = nowOpen;
-    miniRef.current = mini;
   });
 
   useEffect(() => {
@@ -139,79 +132,6 @@ export default function App() {
     return () => {
       unlisten?.();
     };
-  }, []);
-
-  // Global keyboard shortcuts.
-  useEffect(() => {
-    if (IS_IMPORT_WINDOW) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
-      const current = playerRef.current;
-
-      if (event.key === "Escape") {
-        if (nowOpenRef.current) {
-          event.preventDefault();
-          setNowOpen(false);
-        }
-        return;
-      }
-      if (event.key === " ") {
-        if (tag === "BUTTON" || tag === "A") return;
-        event.preventDefault();
-        current.togglePlay();
-        return;
-      }
-      if (event.key === "ArrowRight") {
-        event.preventDefault();
-        const max = current.duration > 0 ? current.duration : current.time + 5;
-        current.seek(Math.min(max, current.time + 5));
-        return;
-      }
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        current.seek(Math.max(0, current.time - 5));
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        current.setVolume(Math.min(1, current.volume + 0.05));
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        current.setVolume(Math.max(0, current.volume - 0.05));
-        return;
-      }
-      const key = event.key.toLowerCase();
-      if (key === "m") {
-        event.preventDefault();
-        if (current.volume > 0) {
-          lastVolumeRef.current = current.volume;
-          current.setVolume(0);
-        } else {
-          current.setVolume(lastVolumeRef.current || 0.5);
-        }
-        return;
-      }
-      if (key === "n") {
-        current.next();
-        return;
-      }
-      if (key === "p") {
-        current.prev();
-        return;
-      }
-      if (event.key === "/") {
-        event.preventDefault();
-        if (viewRef.current !== "library") setView("library");
-        window.setTimeout(() => window.dispatchEvent(new Event("vemsound:focus-search")), 40);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const { t } = useLanguage();
@@ -398,6 +318,7 @@ export default function App() {
               currentId={player.currentId}
               isPlaying={player.isPlaying}
               onAddFiles={player.addFiles}
+              importProgress={player.importProgress}
               onAddTracks={player.addTracks}
               onSelectTrack={player.selectTrack}
               onRemoveTrack={player.removeTrack}

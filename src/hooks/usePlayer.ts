@@ -33,6 +33,16 @@ type SavedEq = { gains: number[]; enabled: boolean };
 export type RepeatMode = "off" | "all" | "one";
 export type SleepTimer = number | "end" | null;
 
+/** Live state of adding files to the library, shown as a progress bar. */
+export type ImportProgress = {
+  total: number;
+  done: number;
+  failed: number;
+  current: string;
+};
+
+export type ImportResult = { added: number; failed: number };
+
 export type Playlist = {
   id: string;
   name: string;
@@ -125,6 +135,8 @@ export function usePlayer() {
   const [shuffle, setShuffleState] = useState(false);
   const [sleep, setSleepState] = useState<SleepTimer>(null);
   const [sleepLeft, setSleepLeft] = useState<number | null>(null);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const importingRef = useRef(false);
   /** Explicit queue (track ids). Null means the whole library in its current order. */
   const [queueIds, setQueueIds] = useState<string[] | null>(null);
 
@@ -396,52 +408,81 @@ export function usePlayer() {
   );
 
   const addFiles = useCallback(
-    async (input: FileList | File[]) => {
+    async (input: FileList | File[]): Promise<ImportResult> => {
       const files = Array.from(input).filter((file) => file.type.startsWith("audio/") || AUDIO_EXT.test(file.name));
-      if (files.length === 0) return;
-      const added: Track[] = [];
-      for (const file of files) {
-        const { artist, title } = parseFileName(file.name);
-        // On Android a picked file has no stable path after restart. Copy it to
-        // app storage, so the library entry survives closing the app.
-        if (isTauri() && isMobileDevice()) {
-          let startedPath: string | null = null;
-          try {
-            const started = await invoke<{ path: string; fileName: string }>("import_audio_begin", {
-              fileName: file.name,
-            });
-            startedPath = started.path;
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            for (let offset = 0; offset < bytes.length; offset += IMPORT_CHUNK_BYTES) {
-              const slice = bytes.subarray(offset, offset + IMPORT_CHUNK_BYTES);
-              await invoke("import_audio_chunk", {
-                path: started.path,
-                dataBase64: toBase64(slice),
+      if (files.length === 0 || importingRef.current) return { added: 0, failed: 0 };
+      importingRef.current = true;
+      const mobile = isTauri() && isMobileDevice();
+      const total = files.length;
+      const pending: Track[] = [];
+      let addedCount = 0;
+      let failed = 0;
+      const flush = () => {
+        if (pending.length === 0) return;
+        const batch = pending.splice(0, pending.length);
+        addedCount += batch.length;
+        addTracks(batch, !currentIdRef.current);
+      };
+      const report = (index: number) => {
+        setImportProgress({ total, done: index, failed, current: files[index]?.name ?? "" });
+      };
+      report(0);
+      try {
+        for (let index = 0; index < total; index++) {
+          const file = files[index];
+          report(index);
+          const { artist, title } = parseFileName(file.name);
+          // On Android a picked file has no stable path after restart. Copy it to
+          // app storage, so the library entry survives closing the app.
+          if (mobile) {
+            let startedPath: string | null = null;
+            try {
+              const started = await invoke<{ path: string; fileName: string }>("import_audio_begin", {
+                fileName: file.name,
               });
+              startedPath = started.path;
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              for (let offset = 0; offset < bytes.length; offset += IMPORT_CHUNK_BYTES) {
+                const slice = bytes.subarray(offset, offset + IMPORT_CHUNK_BYTES);
+                await invoke("import_audio_chunk", {
+                  path: started.path,
+                  dataBase64: toBase64(slice),
+                });
+              }
+              const saved = await invoke<{ path: string; fileName: string }>("import_audio_finish", {
+                path: started.path,
+              });
+              pending.push({
+                id: makeId(),
+                title,
+                artist,
+                url: localFileUrl(saved.path),
+                path: saved.path,
+                fileName: saved.fileName || file.name,
+                source: "local",
+              });
+            } catch (error) {
+              console.error("Could not save the file on the device:", error);
+              failed += 1;
+              if (startedPath) {
+                void invoke("import_audio_cancel", { path: startedPath }).catch(() => undefined);
+              }
             }
-            const saved = await invoke<{ path: string; fileName: string }>("import_audio_finish", {
-              path: started.path,
-            });
-            added.push({
-              id: makeId(),
-              title,
-              artist,
-              url: localFileUrl(saved.path),
-              path: saved.path,
-              fileName: saved.fileName || file.name,
-              source: "local",
-            });
-            continue;
-          } catch (error) {
-            console.error("Could not save the file on the device:", error);
-            if (startedPath) {
-              void invoke("import_audio_cancel", { path: startedPath }).catch(() => undefined);
-            }
+          } else {
+            pending.push({ id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name, source: "local" });
           }
+          // Add finished tracks in small batches, so the list grows during a long import
+          // and the library is saved even if the app is closed in the middle.
+          if (pending.length >= 5 || index === total - 1) flush();
+          // Paint the progress bar and keep the web view responsive.
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
         }
-        added.push({ id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name, source: "local" });
+        flush();
+      } finally {
+        importingRef.current = false;
+        setImportProgress(null);
       }
-      addTracks(added, !currentIdRef.current);
+      return { added: addedCount, failed };
     },
     [addTracks],
   );
@@ -727,6 +768,7 @@ export function usePlayer() {
     shuffle,
     sleep,
     sleepLeft,
+    importProgress,
     queue,
     currentQueueIndex,
     addTracks,

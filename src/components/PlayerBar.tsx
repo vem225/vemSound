@@ -91,14 +91,9 @@ export function PlayerBar({
     const close = (event: MouseEvent) => {
       if (barRef.current && !barRef.current.contains(event.target as Node)) setPanel(null);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPanel(null);
-    };
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", onKey);
     };
   }, [panel]);
 
