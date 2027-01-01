@@ -224,6 +224,43 @@ pub async fn download_track(app: AppHandle, url: String) -> Result<DownloadResul
     save_audio(&app, url.trim(), None).await
 }
 
+/// Saves an audio file sent from the web view into the music folder.
+/// Used on Android: a picked file has no stable path for the next app launch,
+/// so it is copied to app storage and stays in the library after restart.
+#[tauri::command]
+pub async fn import_audio_file(app: AppHandle, file_name: String, data_base64: String) -> Result<DownloadResult, String> {
+    use base64::Engine as _;
+    let encoded = data_base64.trim();
+    if encoded.is_empty() {
+        return Err("Пустой файл.".to_string());
+    }
+    // Base64 is 4/3 of the raw size; reject oversized payloads before decoding.
+    if (encoded.len() as u64) > (MAX_BYTES / 3) * 4 + 4 {
+        return Err("Файл больше 150 МБ — слишком большой для загрузки.".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_bytes())
+        .map_err(|_| "Не удалось прочитать данные файла.".to_string())?;
+    let name = sanitize_file_name(file_name.trim());
+    let ext_ok = extension_of(&name)
+        .map(|ext| AUDIO_EXTS.contains(&ext.as_str()))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err("Файл не похож на аудио.".to_string());
+    }
+    let dir = music_dir(&app)?;
+    let target = unique_path(&dir, &name);
+    std::fs::write(&target, &bytes).map_err(|error| format!("Не удалось сохранить файл: {error}"))?;
+    let final_name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or(name);
+    Ok(DownloadResult {
+        path: target.to_string_lossy().to_string(),
+        file_name: final_name,
+    })
+}
+
 fn json_text(value: Option<serde_json::Value>) -> String {
     match value {
         Some(serde_json::Value::String(text)) => text,

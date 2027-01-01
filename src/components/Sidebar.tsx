@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { useLanguage } from "../contexts/LanguageContext";
 
-export type ViewId = "library" | "online" | "playlists" | "equalizer" | "settings";
+export type ViewId = "library" | "online" | "playlists" | "queue" | "equalizer" | "settings";
 
 type NavItem = {
   id: ViewId;
@@ -46,6 +46,15 @@ const NAV: NavItem[] = [
       <svg {...iconProps}>
         <path d="M4 6h12M4 11h12M4 16h8" />
         <path d="M18 13v7M14.5 16.5h7" />
+      </svg>
+    ),
+  },
+  {
+    id: "queue",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M4 6h12M4 11h12M4 16h7" />
+        <path d="m15 14 5 3-5 3z" fill="currentColor" stroke="none" />
       </svg>
     ),
   },
@@ -104,7 +113,7 @@ export function Sidebar({ view, onNavigate }: Props) {
 
       <div className="sidebar-foot">
         <span>{t("sidebar.freeNoAds")}</span>
-        <span className="version">v0.3.6</span>
+        <span className="version">v0.3.7</span>
       </div>
     </aside>
   );

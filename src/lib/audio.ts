@@ -36,6 +36,7 @@ export class AudioEngine {
   private gains: number[] = Array<number>(NUM_BANDS).fill(0);
   private eqEnabled = false;
   private events: EngineEvents | null = null;
+  private pendingSeek: number | null = null;
 
   constructor() {
     this.audio = new Audio();
@@ -52,6 +53,20 @@ export class AudioEngine {
     });
     this.audio.addEventListener("durationchange", () => {
       events.onTime(this.audio.currentTime, Number.isFinite(this.audio.duration) ? this.audio.duration : 0);
+    });
+    // Apply a saved playback position once the track metadata is ready.
+    this.audio.addEventListener("loadedmetadata", () => {
+      if (this.pendingSeek !== null) {
+        const target = this.pendingSeek;
+        this.pendingSeek = null;
+        if (Number.isFinite(target) && target > 0 && (!Number.isFinite(this.audio.duration) || target < this.audio.duration - 1)) {
+          try {
+            this.audio.currentTime = target;
+          } catch {
+            // seeking is not possible yet; ignore
+          }
+        }
+      }
     });
     this.audio.addEventListener("ended", events.onEnded);
     this.audio.addEventListener("play", () => events.onPlayState(true));
@@ -113,12 +128,14 @@ export class AudioEngine {
     this.applyFilters();
   }
 
-  load(track: Track | null): void {
+  load(track: Track | null, startAt = 0): void {
     this.audio.pause();
     if (!track) {
       this.audio.removeAttribute("src");
+      this.pendingSeek = null;
       return;
     }
+    this.pendingSeek = startAt > 0 ? startAt : null;
     // Blob/data URLs are same-origin; forcing CORS there can make the Android
     // WebView refuse to play them, so only request CORS for real remote/asset URLs.
     const needsCors = !track.url.startsWith("blob:") && !track.url.startsWith("data:");

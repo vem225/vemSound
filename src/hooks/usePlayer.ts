@@ -1,14 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { AudioEngine, type Track } from "../lib/audio";
-import { clampGain, FLAT_GAINS, PRESETS, sameGains } from "../lib/equalizer";
+import { clampGain, FLAT_GAINS, NUM_BANDS, PRESETS, sameGains, type EqPreset } from "../lib/equalizer";
 import { localFileUrl, makeId, parseFileName } from "../lib/tracks";
+import { isMobileDevice } from "../lib/files";
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
 
 const AUDIO_EXT = /\.(mp3|flac|ogg|opus|wav|m4a|aac)$/i;
 const STATE_VERSION = 1;
+const POSITIONS_KEY = "vemsound.positions";
+const EQ_KEY = "vemsound.eq";
+const CUSTOM_PRESETS_KEY = "vemsound.eq.presets";
+const VOLUME_KEY = "vemsound.volume";
 
 type SavedTrack = Omit<Track, "url" | "cover"> & { coverUrl?: string };
 type SavedState = { version: number; tracks: SavedTrack[]; playlists: Playlist[] };
+type SavedEq = { gains: number[]; enabled: boolean };
 
 export type RepeatMode = "off" | "all" | "one";
 export type SleepTimer = number | "end" | null;
@@ -19,10 +34,73 @@ export type Playlist = {
   trackIds: string[];
 };
 
+function loadPositions(): Record<string, number> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(POSITIONS_KEY) ?? "{}") as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const result: Record<string, number> = {};
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) result[key] = value;
+      }
+      return result;
+    }
+  } catch {
+    // ignore broken storage
+  }
+  return {};
+}
+
+function loadEq(): SavedEq {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(EQ_KEY) ?? "null") as Partial<SavedEq> | null;
+    const gains =
+      parsed && Array.isArray(parsed.gains) && parsed.gains.length === NUM_BANDS && parsed.gains.every((value) => typeof value === "number")
+        ? parsed.gains.map((value) => clampGain(value as number))
+        : [...FLAT_GAINS];
+    return { gains, enabled: parsed ? parsed.enabled !== false : true };
+  } catch {
+    return { gains: [...FLAT_GAINS], enabled: true };
+  }
+}
+
+function loadCustomPresets(): EqPreset[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CUSTOM_PRESETS_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is EqPreset =>
+          Boolean(
+            item &&
+              typeof item === "object" &&
+              typeof (item as EqPreset).id === "string" &&
+              typeof (item as EqPreset).name === "string" &&
+              Array.isArray((item as EqPreset).gains) &&
+              (item as EqPreset).gains.length === NUM_BANDS,
+          ),
+      )
+      .map((preset) => ({ ...preset, gains: preset.gains.map((value) => clampGain(Number(value) || 0)) }));
+  } catch {
+    return [];
+  }
+}
+
+function loadVolume(): number {
+  try {
+    const value = Number(localStorage.getItem(VOLUME_KEY));
+    if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
+  } catch {
+    // ignore
+  }
+  return 0.9;
+}
+
 export function usePlayer() {
   const engineRef = useRef<AudioEngine | null>(null);
   if (!engineRef.current) engineRef.current = new AudioEngine();
   const engine = engineRef.current;
+
+  const savedEq = useMemo(loadEq, []);
 
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -31,25 +109,67 @@ export function usePlayer() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(0.9);
-  const [eqEnabled, setEqEnabled] = useState(true);
-  const [gains, setGains] = useState<number[]>(FLAT_GAINS);
+  const [volume, setVolumeState] = useState(loadVolume);
+  const [eqEnabled, setEqEnabledState] = useState(savedEq.enabled);
+  const [gains, setGains] = useState<number[]>(savedEq.gains);
+  const [customPresets, setCustomPresets] = useState<EqPreset[]>(loadCustomPresets);
   const [repeatMode, setRepeatModeState] = useState<RepeatMode>("off");
   const [shuffle, setShuffleState] = useState(false);
   const [sleep, setSleepState] = useState<SleepTimer>(null);
   const [sleepLeft, setSleepLeft] = useState<number | null>(null);
+  /** Explicit queue (track ids). Null means the whole library in its current order. */
+  const [queueIds, setQueueIds] = useState<string[] | null>(null);
 
   const tracksRef = useRef<Track[]>([]);
   const currentIdRef = useRef<string | null>(null);
-  /** Playlist queue (track ids). Null means the whole library. */
   const queueRef = useRef<string[] | null>(null);
   const repeatRef = useRef<RepeatMode>("off");
   const shuffleRef = useRef(false);
   const sleepRef = useRef<SleepTimer>(null);
+  const positionsRef = useRef<Record<string, number>>(loadPositions());
+  const lastTimeRef = useRef(0);
+  const lastSavedAtRef = useRef(0);
+
+  const setQueue = useCallback((ids: string[] | null) => {
+    queueRef.current = ids;
+    setQueueIds(ids);
+  }, []);
+
+  const persistPositions = useCallback(() => {
+    try {
+      localStorage.setItem(POSITIONS_KEY, JSON.stringify(positionsRef.current));
+    } catch {
+      // storage may be unavailable
+    }
+  }, []);
 
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VOLUME_KEY, String(volume));
+    } catch {
+      // ignore
+    }
+  }, [volume]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EQ_KEY, JSON.stringify({ gains, enabled: eqEnabled } satisfies SavedEq));
+    } catch {
+      // ignore
+    }
+  }, [gains, eqEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(customPresets));
+    } catch {
+      // ignore
+    }
+  }, [customPresets]);
 
   // Restore the saved library and playlists from the app data folder.
   // Files with a path on disk survive restarts and app updates.
@@ -114,20 +234,31 @@ export function usePlayer() {
     sleepRef.current = sleep;
   }, [sleep]);
 
+  useEffect(() => () => persistPositions(), [persistPositions]);
+
   const playTrack = useCallback(
     (track: Track | null) => {
+      // Keep the position of the track that is leaving.
+      const leavingId = currentIdRef.current;
+      if (leavingId && lastTimeRef.current > 1) {
+        positionsRef.current[leavingId] = lastTimeRef.current;
+        persistPositions();
+      }
       currentIdRef.current = track?.id ?? null;
       setCurrentId(track?.id ?? null);
-      setTime(0);
+      let startAt = track ? positionsRef.current[track.id] ?? 0 : 0;
+      if (track?.duration && startAt > track.duration - 3) startAt = 0;
+      lastTimeRef.current = startAt;
+      setTime(startAt);
       setDuration(track?.duration ?? 0);
-      engine.load(track);
+      engine.load(track, startAt);
       if (track) {
         void engine.play().catch(() => setIsPlaying(false));
       } else {
         setIsPlaying(false);
       }
     },
-    [engine],
+    [engine, persistPositions],
   );
 
   const getQueue = useCallback((): Track[] => {
@@ -141,10 +272,31 @@ export function usePlayer() {
   useEffect(() => {
     engine.bind({
       onTime: (nextTime, nextDuration) => {
+        lastTimeRef.current = nextTime;
         setTime(nextTime);
         if (nextDuration > 0) setDuration(nextDuration);
+        // Remember the playback position roughly once per second.
+        const id = currentIdRef.current;
+        if (id) {
+          const now = Date.now();
+          if (now - lastSavedAtRef.current > 1000) {
+            lastSavedAtRef.current = now;
+            if (nextTime > 1 && (nextDuration <= 0 || nextTime < nextDuration - 2)) {
+              positionsRef.current[id] = nextTime;
+            } else {
+              delete positionsRef.current[id];
+            }
+            persistPositions();
+          }
+        }
       },
       onEnded: () => {
+        const endedId = currentIdRef.current;
+        if (endedId) {
+          delete positionsRef.current[endedId];
+          persistPositions();
+        }
+        lastTimeRef.current = 0;
         // Sleep timer "at the end of the track": stop after this song.
         if (sleepRef.current === "end") {
           sleepRef.current = null;
@@ -178,12 +330,21 @@ export function usePlayer() {
           setIsPlaying(false);
         }
       },
-      onPlayState: setIsPlaying,
+      onPlayState: (playing) => {
+        setIsPlaying(playing);
+        if (!playing) {
+          const id = currentIdRef.current;
+          if (id && lastTimeRef.current > 1) {
+            positionsRef.current[id] = lastTimeRef.current;
+            persistPositions();
+          }
+        }
+      },
       onError: (message) => {
         console.error("Playback error:", message);
       },
     });
-  }, [engine, playTrack, getQueue]);
+  }, [engine, playTrack, getQueue, persistPositions]);
 
   useEffect(() => {
     engine.setVolume(volume);
@@ -219,21 +380,45 @@ export function usePlayer() {
       if (added.length === 0) return;
       setTracks((prev) => [...prev, ...added]);
       if (playFirst) {
-        queueRef.current = null;
+        setQueue(null);
         playTrack(added[0]);
       }
     },
-    [playTrack],
+    [playTrack, setQueue],
   );
 
   const addFiles = useCallback(
-    (input: FileList | File[]) => {
+    async (input: FileList | File[]) => {
       const files = Array.from(input).filter((file) => file.type.startsWith("audio/") || AUDIO_EXT.test(file.name));
       if (files.length === 0) return;
-      const added: Track[] = files.map((file) => {
+      const added: Track[] = [];
+      for (const file of files) {
         const { artist, title } = parseFileName(file.name);
-        return { id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name, source: "local" };
-      });
+        // On Android a picked file has no stable path after restart. Copy it to
+        // app storage, so the library entry survives closing the app.
+        if (isTauri() && isMobileDevice()) {
+          try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const saved = await invoke<{ path: string; fileName: string }>("import_audio_file", {
+              fileName: file.name,
+              dataBase64: toBase64(bytes),
+            });
+            added.push({
+              id: makeId(),
+              title,
+              artist,
+              url: localFileUrl(saved.path),
+              path: saved.path,
+              fileName: saved.fileName || file.name,
+              source: "local",
+            });
+            continue;
+          } catch (error) {
+            console.error("Could not save the file on the device:", error);
+          }
+        }
+        added.push({ id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name, source: "local" });
+      }
       addTracks(added, !currentIdRef.current);
     },
     [addTracks],
@@ -243,11 +428,11 @@ export function usePlayer() {
     (id: string) => {
       const track = tracksRef.current.find((item) => item.id === id) ?? null;
       if (track) {
-        queueRef.current = null;
+        setQueue(null);
         playTrack(track);
       }
     },
-    [playTrack],
+    [playTrack, setQueue],
   );
 
   const togglePlay = useCallback(() => {
@@ -283,6 +468,7 @@ export function usePlayer() {
   const seek = useCallback(
     (seconds: number) => {
       engine.seek(seconds);
+      lastTimeRef.current = seconds;
       setTime(seconds);
     },
     [engine],
@@ -293,6 +479,8 @@ export function usePlayer() {
     setVolumeState(clamped);
   }, []);
 
+  const setEqEnabled = useCallback((enabled: boolean) => setEqEnabledState(enabled), []);
+
   const setBandGain = useCallback((index: number, value: number) => {
     setGains((prev) => prev.map((gain, i) => (i === index ? clampGain(value) : gain)));
   }, []);
@@ -302,6 +490,50 @@ export function usePlayer() {
   }, []);
 
   const resetEq = useCallback(() => setGains([...FLAT_GAINS]), []);
+
+  const saveCustomPreset = useCallback(
+    (name: string): string | null => {
+      const trimmed = name.trim();
+      if (!trimmed) return null;
+      const id = `custom-${makeId()}`;
+      setCustomPresets((prev) => [...prev.filter((preset) => preset.name.toLowerCase() !== trimmed.toLowerCase()), { id, name: trimmed, gains: [...gains] }]);
+      return id;
+    },
+    [gains],
+  );
+
+  const deleteCustomPreset = useCallback((id: string) => {
+    setCustomPresets((prev) => prev.filter((preset) => preset.id !== id));
+  }, []);
+
+  const importCustomPresets = useCallback((incoming: EqPreset[]) => {
+    const clean = incoming
+      .filter(
+        (preset) =>
+          preset &&
+          typeof preset.name === "string" &&
+          preset.name.trim() &&
+          Array.isArray(preset.gains) &&
+          preset.gains.length === NUM_BANDS &&
+          preset.gains.every((value) => typeof value === "number" && Number.isFinite(value)),
+      )
+      .map((preset, index) => ({
+        id: typeof preset.id === "string" && preset.id ? preset.id : `custom-import-${Date.now()}-${index}`,
+        name: preset.name.trim().slice(0, 40),
+        gains: preset.gains.map((value) => clampGain(value)),
+      }));
+    if (clean.length === 0) return 0;
+    setCustomPresets((prev) => {
+      const next = [...prev];
+      for (const preset of clean) {
+        const at = next.findIndex((item) => item.name.toLowerCase() === preset.name.toLowerCase());
+        if (at >= 0) next[at] = { ...preset, id: next[at].id };
+        else next.push(preset);
+      }
+      return next;
+    });
+    return clean.length;
+  }, []);
 
   const setTrackCover = useCallback((id: string, cover: string) => {
     setTracks((prev) => prev.map((track) => (track.id === id && !track.cover ? { ...track, cover } : track)));
@@ -318,13 +550,17 @@ export function usePlayer() {
         ),
       );
       if (queueRef.current) {
-        queueRef.current = queueRef.current.filter((item) => item !== id);
+        setQueue(queueRef.current.filter((item) => item !== id));
+      }
+      if (positionsRef.current[id] !== undefined) {
+        delete positionsRef.current[id];
+        persistPositions();
       }
       if (currentIdRef.current === id) {
         playTrack(null);
       }
     },
-    [playTrack],
+    [playTrack, persistPositions, setQueue],
   );
 
   const getAnalyser = useCallback(() => engine.getAnalyser(), [engine]);
@@ -381,6 +617,14 @@ export function usePlayer() {
     );
   }, []);
 
+  const importPlaylist = useCallback((name: string, trackIds: string[]): string => {
+    const id = makeId();
+    const trimmed = name.trim() || "Импортированный плейлист";
+    const unique = Array.from(new Set(trackIds));
+    setPlaylists((prev) => [...prev, { id, name: trimmed, trackIds: unique }]);
+    return id;
+  }, []);
+
   const playPlaylist = useCallback(
     (trackIds: string[], startIndex = 0) => {
       const all = tracksRef.current;
@@ -388,13 +632,60 @@ export function usePlayer() {
       const ids = trackIds.filter((id) => map.has(id));
       const start = map.get(ids[startIndex] ?? "");
       if (!start || ids.length === 0) return;
-      queueRef.current = ids;
+      setQueue(ids);
       playTrack(start);
     },
-    [playTrack],
+    [playTrack, setQueue],
   );
 
-  const activePresetId = PRESETS.find((preset) => sameGains(preset.gains, gains))?.id ?? null;
+  // ----- queue actions -----
+
+  const queue = useMemo(() => {
+    if (!queueIds) return tracks;
+    const map = new Map(tracks.map((track) => [track.id, track]));
+    return queueIds.map((id) => map.get(id)).filter((track): track is Track => Boolean(track));
+  }, [queueIds, tracks]);
+
+  const currentQueueIndex = currentId ? queue.findIndex((track) => track.id === currentId) : -1;
+
+  const playQueueAt = useCallback(
+    (index: number) => {
+      const ids = queueRef.current ?? tracksRef.current.map((track) => track.id);
+      const track = tracksRef.current.find((item) => item.id === ids[index]) ?? null;
+      if (!track) return;
+      if (queueRef.current) setQueue([...queueRef.current]);
+      playTrack(track);
+    },
+    [playTrack, setQueue],
+  );
+
+  const queueMove = useCallback(
+    (index: number, delta: number) => {
+      const ids = [...(queueRef.current ?? tracksRef.current.map((track) => track.id))];
+      const target = index + delta;
+      if (index < 0 || index >= ids.length || target < 0 || target >= ids.length) return;
+      [ids[index], ids[target]] = [ids[target], ids[index]];
+      setQueue(ids);
+    },
+    [setQueue],
+  );
+
+  const queueRemove = useCallback(
+    (index: number) => {
+      const ids = [...(queueRef.current ?? tracksRef.current.map((track) => track.id))];
+      if (index < 0 || index >= ids.length) return;
+      ids.splice(index, 1);
+      setQueue(ids);
+    },
+    [setQueue],
+  );
+
+  const queueClear = useCallback(() => {
+    setQueue(null);
+  }, [setQueue]);
+
+  const activePresetId =
+    [...PRESETS, ...customPresets].find((preset) => sameGains(preset.gains, gains))?.id ?? null;
   const currentTrack = tracks.find((track) => track.id === currentId) ?? null;
 
   return {
@@ -408,11 +699,14 @@ export function usePlayer() {
     volume,
     eqEnabled,
     gains,
+    customPresets,
     activePresetId,
     repeatMode,
     shuffle,
     sleep,
     sleepLeft,
+    queue,
+    currentQueueIndex,
     addTracks,
     addFiles,
     selectTrack,
@@ -425,6 +719,9 @@ export function usePlayer() {
     setBandGain,
     applyPreset,
     resetEq,
+    saveCustomPreset,
+    deleteCustomPreset,
+    importCustomPresets,
     setTrackCover,
     removeTrack,
     getAnalyser,
@@ -438,6 +735,11 @@ export function usePlayer() {
     deletePlaylist,
     addToPlaylist,
     removeFromPlaylist,
+    importPlaylist,
     playPlaylist,
+    playQueueAt,
+    queueMove,
+    queueRemove,
+    queueClear,
   };
 }

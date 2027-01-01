@@ -4417,8 +4417,9 @@ dependencies = [
 
 [[package]]
 name = "vemsound"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
  "lofty",
  "reqwest 0.12.28",
@@ -4435,7 +4436,7 @@ dependencies = [
 
 [[package]]
 name = "vemsound-core"
-version = "0.3.6"
+version = "0.3.7"
 
 [[package]]
 name = "version-compare"

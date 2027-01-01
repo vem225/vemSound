@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { LogicalSize } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { EqualizerView } from "./components/EqualizerView";
 import { ImportView } from "./components/ImportView";
 import { LibraryView } from "./components/LibraryView";
+import { MiniPlayer } from "./components/MiniPlayer";
 import { NowPlaying, type LyricsState } from "./components/NowPlaying";
 import { OnlineView } from "./components/OnlineView";
 import { PlayerBar } from "./components/PlayerBar";
 import { PlaylistsView } from "./components/PlaylistsView";
+import { QueueView } from "./components/QueueView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -16,12 +20,20 @@ import { useLanguage } from "./contexts/LanguageContext";
 import type { Track } from "./lib/audio";
 import type { VisualizerMode, VisualizerEffects } from "./components/Visualizer";
 import { parseLyrics } from "./lib/lyrics";
+import { isMobileDevice } from "./lib/files";
+import {
+  loadCoverSources,
+  loadLyricsSources,
+  saveCoverSources,
+  saveLyricsSources,
+} from "./lib/sources";
 
 const EMPTY_LYRICS: LyricsState = { status: "idle", lines: [], synced: false };
 const IS_IMPORT_WINDOW = new URLSearchParams(window.location.search).get("import") === "1";
 const VISUALIZER_KEY = "vemsound.visualizer";
 const VISUALIZER_MODE_KEY = "vemsound.visualizer.mode";
 const VISUALIZER_EFFECTS_KEY = "vemsound.visualizer.effects";
+const LYRICS_OFFSET_KEY = "vemsound.lyrics.offset";
 const DEFAULT_VISUALIZER_EFFECTS: VisualizerEffects = {
   clouds: true,
   bars: true,
@@ -36,6 +48,7 @@ type LyricsResponse = { synced: string | null; plain: string | null };
 export default function App() {
   const [view, setView] = useState<ViewId>("library");
   const [nowOpen, setNowOpen] = useState(false);
+  const [mini, setMini] = useState(false);
   const [visualizer, setVisualizer] = useState(() => {
     try {
       return localStorage.getItem(VISUALIZER_KEY) !== "off";
@@ -60,10 +73,24 @@ export default function App() {
     }
     return DEFAULT_VISUALIZER_EFFECTS;
   });
+  const [lyricsOffset, setLyricsOffset] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(LYRICS_OFFSET_KEY));
+      if (Number.isFinite(saved) && saved >= -10 && saved <= 10) return saved;
+    } catch {
+      // ignore
+    }
+    return 0;
+  });
+  const [lyricsSources, setLyricsSources] = useState<string[]>(loadLyricsSources);
+  const [coverSources, setCoverSources] = useState<string[]>(loadCoverSources);
+  const lyricsKey = lyricsSources.join(",");
+  const coverKey = coverSources.join(",");
   const [lyrics, setLyrics] = useState<LyricsState>(EMPTY_LYRICS);
   const lyricsCache = useRef(new Map<string, LyricsState>());
   const coverTried = useRef(new Set<string>());
   const durationRef = useRef(0);
+  const lastVolumeRef = useRef(0.9);
 
   const player = usePlayer();
   const addTracksRef = useRef(player.addTracks);
@@ -84,6 +111,109 @@ export default function App() {
       unlisten?.();
     };
   }, []);
+
+  // Tray menu actions: play/pause, next, previous.
+  const playerRef = useRef(player);
+  const viewRef = useRef(view);
+  const nowOpenRef = useRef(nowOpen);
+  const miniRef = useRef(mini);
+  useEffect(() => {
+    playerRef.current = player;
+    viewRef.current = view;
+    nowOpenRef.current = nowOpen;
+    miniRef.current = mini;
+  });
+
+  useEffect(() => {
+    if (IS_IMPORT_WINDOW || !isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    void listen<string>("tray:action", (event) => {
+      const action = event.payload;
+      const current = playerRef.current;
+      if (action === "play") current.togglePlay();
+      else if (action === "next") current.next();
+      else if (action === "prev") current.prev();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // Global keyboard shortcuts.
+  useEffect(() => {
+    if (IS_IMPORT_WINDOW) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+      const current = playerRef.current;
+
+      if (event.key === "Escape") {
+        if (nowOpenRef.current) {
+          event.preventDefault();
+          setNowOpen(false);
+        }
+        return;
+      }
+      if (event.key === " ") {
+        if (tag === "BUTTON" || tag === "A") return;
+        event.preventDefault();
+        current.togglePlay();
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        const max = current.duration > 0 ? current.duration : current.time + 5;
+        current.seek(Math.min(max, current.time + 5));
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        current.seek(Math.max(0, current.time - 5));
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        current.setVolume(Math.min(1, current.volume + 0.05));
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        current.setVolume(Math.max(0, current.volume - 0.05));
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "m") {
+        event.preventDefault();
+        if (current.volume > 0) {
+          lastVolumeRef.current = current.volume;
+          current.setVolume(0);
+        } else {
+          current.setVolume(lastVolumeRef.current || 0.5);
+        }
+        return;
+      }
+      if (key === "n") {
+        current.next();
+        return;
+      }
+      if (key === "p") {
+        current.prev();
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        if (viewRef.current !== "library") setView("library");
+        window.setTimeout(() => window.dispatchEvent(new Event("vemsound:focus-search")), 40);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const { t } = useLanguage();
   const currentTrack = player.currentTrack;
   const trackId = currentTrack?.id ?? null;
@@ -110,6 +240,21 @@ export default function App() {
       // ignore
     }
   }, [visualizerEffects]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LYRICS_OFFSET_KEY, String(lyricsOffset));
+    } catch {
+      // ignore
+    }
+  }, [lyricsOffset]);
+  useEffect(() => {
+    saveLyricsSources(lyricsSources);
+    lyricsCache.current.clear();
+  }, [lyricsKey, lyricsSources]);
+  useEffect(() => {
+    saveCoverSources(coverSources);
+    coverTried.current.clear();
+  }, [coverKey, coverSources]);
 
   // Lyrics: synced lines from LRCLIB, cached per track.
   useEffect(() => {
@@ -129,6 +274,12 @@ export default function App() {
       return;
     }
 
+    if (lyricsSources.length === 0) {
+      const empty: LyricsState = { status: "empty", lines: [], synced: false };
+      setLyrics(empty);
+      return;
+    }
+
     let cancelled = false;
     setLyrics({ status: "loading", lines: [], synced: false });
     const title = currentTrack.title;
@@ -136,7 +287,7 @@ export default function App() {
     const album = currentTrack.album ?? null;
     const duration = currentTrack.duration && currentTrack.duration > 0 ? currentTrack.duration : null;
 
-    invoke<LyricsResponse>("fetch_lyrics", { title, artist, album, duration })
+    invoke<LyricsResponse>("fetch_lyrics", { title, artist, album, duration, sources: lyricsSources })
       .then((response) => {
         const parsed = parseLyrics(response);
         const next: LyricsState =
@@ -161,22 +312,24 @@ export default function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackId]);
+  }, [trackId, lyricsKey]);
 
   // Cover: fill missing covers from free public search APIs.
   useEffect(() => {
     if (!trackId || !currentTrack || currentTrack.cover || !isTauri()) return;
+    if (coverSources.length === 0) return;
     if (coverTried.current.has(trackId)) return;
     coverTried.current.add(trackId);
     const title = currentTrack.title;
     const artist = currentTrack.artist;
-    invoke<string | null>("fetch_cover", { title, artist })
+    const album = currentTrack.album ?? null;
+    invoke<string | null>("fetch_cover", { title, artist, album, sources: coverSources })
       .then((url) => {
         if (url) player.setTrackCover(trackId, url);
       })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackId, currentTrack?.cover]);
+  }, [trackId, currentTrack?.cover, coverKey]);
 
   const handleAddedTrack = (track: Track) => {
     player.addTracks([track], true);
@@ -188,8 +341,42 @@ export default function App() {
     void player.resumeContext();
   };
 
+  const setMiniMode = async (on: boolean) => {
+    setMini(on);
+    if (!isTauri() || isMobileDevice()) return;
+    try {
+      const win = getCurrentWindow();
+      if (on) {
+        await win.setAlwaysOnTop(true);
+        await win.setMinSize(new LogicalSize(320, 110));
+        await win.setSize(new LogicalSize(380, 130));
+      } else {
+        await win.setSize(new LogicalSize(1120, 720));
+        await win.setAlwaysOnTop(false);
+        await win.setMinSize(new LogicalSize(880, 600));
+      }
+    } catch {
+      // window controls are optional; the mini layout still works inside the window
+    }
+  };
+
   if (IS_IMPORT_WINDOW) {
     return <ImportView />;
+  }
+
+  if (mini) {
+    return (
+      <div className="mini-root">
+        <MiniPlayer
+          track={currentTrack}
+          isPlaying={player.isPlaying}
+          onTogglePlay={player.togglePlay}
+          onNext={player.next}
+          onPrev={player.prev}
+          onClose={() => void setMiniMode(false)}
+        />
+      </div>
+    );
   }
 
   return (
@@ -227,6 +414,19 @@ export default function App() {
               onDeletePlaylist={player.deletePlaylist}
               onRemoveFromPlaylist={player.removeFromPlaylist}
               onPlayPlaylist={player.playPlaylist}
+              onImportPlaylist={player.importPlaylist}
+            />
+          )}
+          {view === "queue" && (
+            <QueueView
+              queue={player.queue}
+              currentId={player.currentId}
+              currentIndex={player.currentQueueIndex}
+              isPlaying={player.isPlaying}
+              onPlay={player.playQueueAt}
+              onMove={player.queueMove}
+              onRemove={player.queueRemove}
+              onClear={player.queueClear}
             />
           )}
           {view === "equalizer" && (
@@ -234,13 +434,24 @@ export default function App() {
               gains={player.gains}
               enabled={player.eqEnabled}
               activePresetId={player.activePresetId}
+              customPresets={player.customPresets}
               onToggle={player.setEqEnabled}
               onGain={player.setBandGain}
               onPreset={player.applyPreset}
               onReset={player.resetEq}
+              onSavePreset={player.saveCustomPreset}
+              onDeletePreset={player.deleteCustomPreset}
+              onImportPresets={player.importCustomPresets}
             />
           )}
-          {view === "settings" && <SettingsView />}
+          {view === "settings" && (
+            <SettingsView
+              lyricsSources={lyricsSources}
+              coverSources={coverSources}
+              onLyricsSources={setLyricsSources}
+              onCoverSources={setCoverSources}
+            />
+          )}
         </div>
       </main>
 
@@ -267,6 +478,9 @@ export default function App() {
           onSleepTimer={player.setSleepTimer}
           onCreatePlaylist={player.createPlaylist}
           onAddToPlaylist={player.addToPlaylist}
+          onOpenQueue={() => setView("queue")}
+          onMini={() => void setMiniMode(true)}
+          showMini={!isMobileDevice()}
         />
       )}
 
@@ -277,6 +491,8 @@ export default function App() {
           time={player.time}
           duration={player.duration || currentTrack.duration || 0}
           lyrics={lyrics}
+          lyricsOffset={lyricsOffset}
+          onLyricsOffset={(delta) => setLyricsOffset((value) => Math.max(-10, Math.min(10, Math.round((value + delta) * 2) / 2)))}
           visualizer={visualizer}
           visualizerMode={visualizerMode}
           visualizerEffects={visualizerEffects}

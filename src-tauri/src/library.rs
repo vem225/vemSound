@@ -123,6 +123,57 @@ pub async fn pick_music_folder() -> Result<Option<String>, String> {
     }
 }
 
+/// Opens the system file picker (desktop only) and reads tags for each chosen file.
+#[tauri::command]
+pub async fn pick_audio_files(app: AppHandle) -> Result<Vec<ScannedTrack>, String> {
+    #[cfg(desktop)]
+    {
+        let files = tauri::async_runtime::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Выберите аудиофайлы")
+                .add_filter("Аудио", &AUDIO_EXTS)
+                .pick_files()
+        })
+        .await
+        .map_err(|error| format!("Не удалось открыть окно выбора: {error}"))?;
+        let Some(files) = files else { return Ok(Vec::new()); };
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || files.iter().map(|path| read_track(&app_handle, path)).collect())
+            .await
+            .map_err(|error| format!("Ошибка чтения файлов: {error}"))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(Vec::new())
+    }
+}
+
+/// Saves text to a file chosen by the user (desktop only). Returns the saved path.
+#[tauri::command]
+pub async fn save_text_file(default_name: String, content: String) -> Result<Option<String>, String> {
+    #[cfg(desktop)]
+    {
+        let path = tauri::async_runtime::spawn_blocking(move || {
+            rfd::FileDialog::new()
+                .set_title("Сохранить файл")
+                .set_file_name(&default_name)
+                .save_file()
+        })
+        .await
+        .map_err(|error| format!("Не удалось открыть окно сохранения: {error}"))?;
+        let Some(path) = path else { return Ok(None); };
+        std::fs::write(&path, content.as_bytes())
+            .map_err(|error| format!("Не удалось сохранить файл: {error}"))?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (default_name, content);
+        Ok(None)
+    }
+}
+
 /// Scans a folder recursively and reads title, artist, album, duration and cover.
 #[tauri::command]
 pub async fn scan_folder(app: AppHandle, path: String) -> Result<Vec<ScannedTrack>, String> {

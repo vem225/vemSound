@@ -22,6 +22,8 @@ type Props = {
   visualizerMode: VisualizerMode;
   visualizerEffects: VisualizerEffects;
   volume: number;
+  lyricsOffset: number;
+  onLyricsOffset: (delta: number) => void;
   repeatMode: RepeatMode;
   shuffle: boolean;
   onCycleRepeat: () => void;
@@ -61,6 +63,8 @@ export function NowPlaying({
   visualizerMode,
   visualizerEffects,
   volume,
+  lyricsOffset,
+  onLyricsOffset,
   repeatMode,
   shuffle,
   onCycleRepeat,
@@ -78,11 +82,12 @@ export function NowPlaying({
 }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([]);
+  const lyricsTime = Math.max(0, time + lyricsOffset);
   const active = useMemo(
-    () => (lyrics.synced ? activeLineIndex(lyrics.lines, time) : -1),
-    [lyrics.lines, lyrics.synced, time],
+    () => (lyrics.synced ? activeLineIndex(lyrics.lines, lyricsTime) : -1),
+    [lyrics.lines, lyrics.synced, lyricsTime],
   );
-  const progress = lyrics.synced && active >= 0 ? lineProgress(lyrics.lines, active, time) : 0;
+  const progress = lyrics.synced && active >= 0 ? lineProgress(lyrics.lines, active, lyricsTime) : 0;
   const seekProgress = duration > 0 ? Math.min(100, (time / duration) * 100) : 0;
 
   useEffect(() => {
@@ -93,18 +98,6 @@ export function NowPlaying({
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     container.scrollTo({ top: Math.max(0, target), behavior: reduce ? "auto" : "smooth" });
   }, [active, lyrics.lines]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      if (event.key === " " && (event.target as HTMLElement | null)?.tagName !== "INPUT") {
-        event.preventDefault();
-        onTogglePlay();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onTogglePlay]);
 
   const coverStyle = track.cover ? { backgroundImage: `url("${track.cover}")` } : undefined;
 
@@ -120,7 +113,23 @@ export function NowPlaying({
           </svg>
           <span>Свернуть</span>
         </button>
-        <span className="np-label">Сейчас играет</span>
+        <div className="np-top-center">
+          <span className="np-label">Сейчас играет</span>
+          {lyrics.status === "ready" && lyrics.synced && (
+            <div className="np-offset" title="Сдвиг текста, если строки отстают или спешат">
+              <button type="button" className="np-offset-btn" onClick={() => onLyricsOffset(-0.5)} aria-label="Текст раньше на 0,5 секунды">
+                −0,5с
+              </button>
+              <span className="np-offset-value">
+                {lyricsOffset > 0 ? "+" : ""}
+                {lyricsOffset.toFixed(1)}с
+              </span>
+              <button type="button" className="np-offset-btn" onClick={() => onLyricsOffset(0.5)} aria-label="Текст позже на 0,5 секунды">
+                +0,5с
+              </button>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className={visualizer ? "np-btn active" : "np-btn"}
@@ -312,7 +321,7 @@ export function NowPlaying({
                     className={isActive ? "np-line active" : isPast ? "np-line past" : "np-line"}
                     style={style}
                     onClick={() => {
-                      if (line.time !== null) onSeek(line.time);
+                      if (line.time !== null) onSeek(Math.max(0, line.time - lyricsOffset));
                     }}
                   >
                     {line.text}

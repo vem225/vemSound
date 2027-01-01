@@ -80,9 +80,73 @@ fn apply_equalizer(gains: Vec<f32>, enabled: bool, state: State<'_, EqState>) ->
     })
 }
 
+#[cfg(desktop)]
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use tauri::{Emitter, Manager};
+
+    let show = MenuItem::with_id(app, "show", "Показать", true, None::<&str>)?;
+    let play = MenuItem::with_id(app, "play", "Играть / Пауза", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "next", "Следующий", true, None::<&str>)?;
+    let prev = MenuItem::with_id(app, "prev", "Предыдущий", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &play, &next, &prev, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("vemsound-tray")
+        .tooltip("vemSound")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+            "play" => {
+                let _ = app.emit("tray:action", "play");
+            }
+            "next" => {
+                let _ = app.emit("tray:action", "next");
+            }
+            "prev" => {
+                let _ = app.emit("tray:action", "prev");
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                if let Some(window) = tray.app_handle().get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(desktop)]
+            build_tray(app)?;
+            Ok(())
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -92,10 +156,13 @@ pub fn run() {
             get_equalizer,
             apply_equalizer,
             online::download_track,
+            online::import_audio_file,
             online::search_archive,
             online::list_archive_tracks,
             online::download_archive_track,
             library::pick_music_folder,
+            library::pick_audio_files,
+            library::save_text_file,
             library::scan_folder,
             library::load_library,
             library::save_library,

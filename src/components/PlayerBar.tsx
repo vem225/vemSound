@@ -25,6 +25,9 @@ type Props = {
   onSleepTimer: (value: SleepTimer) => void;
   onCreatePlaylist: (name: string) => string;
   onAddToPlaylist: (playlistId: string, trackId: string) => void;
+  onOpenQueue: () => void;
+  onMini: () => void;
+  showMini: boolean;
 };
 
 function formatTime(seconds: number): string {
@@ -73,6 +76,9 @@ export function PlayerBar({
   onSleepTimer,
   onCreatePlaylist,
   onAddToPlaylist,
+  onOpenQueue,
+  onMini,
+  showMini,
 }: Props) {
   const progress = duration > 0 ? Math.min(100, (time / duration) * 100) : 0;
   const [panel, setPanel] = useState<"sleep" | "playlist" | null>(null);
@@ -171,6 +177,32 @@ export function PlayerBar({
               <path d="M18 13v7M14.5 16.5h7" />
             </svg>
           </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Очередь воспроизведения"
+            aria-label="Очередь воспроизведения"
+            onClick={onOpenQueue}
+          >
+            <svg {...svgProps} width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 6h12M4 11h12M4 16h7" />
+              <path d="m15 14 5 3-5 3z" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          {showMini && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="Мини-плеер"
+              aria-label="Мини-плеер"
+              onClick={onMini}
+            >
+              <svg {...svgProps} width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="M13 9h5v6h-5z" />
+              </svg>
+            </button>
+          )}
 
           {panel === "sleep" && (
             <div className="player-popover" role="menu" aria-label="Таймер сна">

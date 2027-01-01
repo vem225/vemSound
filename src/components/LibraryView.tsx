@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Track } from "../lib/audio";
 import { baseName, formatDuration, localFileUrl, trackFromPath } from "../lib/tracks";
@@ -28,10 +28,55 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
   const { t } = useLanguage();
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  // Focus the search field when the user presses "/" anywhere in the app.
+  useEffect(() => {
+    const focusSearch = () => {
+      const input = searchInput.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+    };
+    window.addEventListener("vemsound:focus-search", focusSearch);
+    return () => window.removeEventListener("vemsound:focus-search", focusSearch);
+  }, []);
+
+  const addFiles = async () => {
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!isTauri() || isMobile) {
+      filesInput.current?.click();
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const scanned = await invoke<ScannedTrack[]>("pick_audio_files");
+      if (!scanned || scanned.length === 0) return;
+      const added: Track[] = scanned.map((item) => {
+        const track = trackFromPath(item.path, baseName(item.path), "local");
+        return {
+          ...track,
+          title: item.title || track.title,
+          artist: item.artist || track.artist,
+          album: item.album,
+          duration: item.duration || undefined,
+          cover: item.cover ? localFileUrl(item.cover) : undefined,
+          coverPath: item.cover,
+        };
+      });
+      onAddTracks(added);
+      setMessage(t("library.added", { n: added.length }));
+    } catch (error) {
+      setMessage(typeof error === "string" ? error : t("library.scanFailed"));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -94,19 +139,30 @@ export function LibraryView({ tracks, currentId, isPlaying, onAddFiles, onAddTra
       }}
     >
       <div className="library-actions">
-        <button type="button" className="btn primary" onClick={() => filesInput.current?.click()}>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => void addFiles()}>
           {t("library.addTracks")}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={() => void addFolder()}>
           {busy ? t("library.scanning") : t("library.addFolder")}
         </button>
-        <input
-          className="search-input"
-          type="search"
-          placeholder={t("library.search")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <div className="search-wrap">
+          <input
+            ref={searchInput}
+            className="search-input"
+            type="search"
+            placeholder={t("library.search")}
+            value={query}
+            title="Поиск (клавиша /)"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setQuery("");
+                event.currentTarget.blur();
+              }
+            }}
+          />
+          <kbd className="search-kbd">/</kbd>
+        </div>
         {message && <span className="hint">{message}</span>}
 
         <input
