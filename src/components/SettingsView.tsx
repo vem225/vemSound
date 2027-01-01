@@ -13,7 +13,7 @@ import {
 
 type Phase = "idle" | "checking" | "latest" | "found" | "downloading" | "installing" | "error";
 
-const APP_VERSION = "0.3.7";
+const APP_VERSION = "0.5.0";
 
 type NativeUpdate = {
   currentVersion: string;

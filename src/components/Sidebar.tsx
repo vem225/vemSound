@@ -113,7 +113,7 @@ export function Sidebar({ view, onNavigate }: Props) {
 
       <div className="sidebar-foot">
         <span>{t("sidebar.freeNoAds")}</span>
-        <span className="version">v0.3.7</span>
+        <span className="version">v0.5.0</span>
       </div>
     </aside>
   );

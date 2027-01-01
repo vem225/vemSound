@@ -7,19 +7,24 @@ import { isMobileDevice } from "../lib/files";
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
-  const chunk = 0x8000;
+  const chunk = 0x2000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
 }
 
+// Raw bytes per import chunk. Small IPC messages work on Android WebView,
+// where one huge message (a whole track in base64) never gets answered.
+const IMPORT_CHUNK_BYTES = 96 * 1024;
+
 const AUDIO_EXT = /\.(mp3|flac|ogg|opus|wav|m4a|aac)$/i;
 const STATE_VERSION = 1;
 const POSITIONS_KEY = "vemsound.positions";
 const EQ_KEY = "vemsound.eq";
 const CUSTOM_PRESETS_KEY = "vemsound.eq.presets";
-const VOLUME_KEY = "vemsound.volume";
+// v2: version 0.3.7 saved the broken default 0 into the old key.
+const VOLUME_KEY = "vemsound.volume.v2";
 
 type SavedTrack = Omit<Track, "url" | "cover"> & { coverUrl?: string };
 type SavedState = { version: number; tracks: SavedTrack[]; playlists: Playlist[] };
@@ -87,8 +92,11 @@ function loadCustomPresets(): EqPreset[] {
 
 function loadVolume(): number {
   try {
-    const value = Number(localStorage.getItem(VOLUME_KEY));
-    if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
+    const raw = localStorage.getItem(VOLUME_KEY);
+    if (raw !== null && raw !== "") {
+      const value = Number(raw);
+      if (Number.isFinite(value) && value >= 0 && value <= 1) return value;
+    }
   } catch {
     // ignore
   }
@@ -397,11 +405,22 @@ export function usePlayer() {
         // On Android a picked file has no stable path after restart. Copy it to
         // app storage, so the library entry survives closing the app.
         if (isTauri() && isMobileDevice()) {
+          let startedPath: string | null = null;
           try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            const saved = await invoke<{ path: string; fileName: string }>("import_audio_file", {
+            const started = await invoke<{ path: string; fileName: string }>("import_audio_begin", {
               fileName: file.name,
-              dataBase64: toBase64(bytes),
+            });
+            startedPath = started.path;
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            for (let offset = 0; offset < bytes.length; offset += IMPORT_CHUNK_BYTES) {
+              const slice = bytes.subarray(offset, offset + IMPORT_CHUNK_BYTES);
+              await invoke("import_audio_chunk", {
+                path: started.path,
+                dataBase64: toBase64(slice),
+              });
+            }
+            const saved = await invoke<{ path: string; fileName: string }>("import_audio_finish", {
+              path: started.path,
             });
             added.push({
               id: makeId(),
@@ -415,6 +434,9 @@ export function usePlayer() {
             continue;
           } catch (error) {
             console.error("Could not save the file on the device:", error);
+            if (startedPath) {
+              void invoke("import_audio_cancel", { path: startedPath }).catch(() => undefined);
+            }
           }
         }
         added.push({ id: makeId(), title, artist, url: URL.createObjectURL(file), fileName: file.name, source: "local" });

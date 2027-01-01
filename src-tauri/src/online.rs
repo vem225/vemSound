@@ -224,23 +224,40 @@ pub async fn download_track(app: AppHandle, url: String) -> Result<DownloadResul
     save_audio(&app, url.trim(), None).await
 }
 
-/// Saves an audio file sent from the web view into the music folder.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportStart {
+    pub path: String,
+    pub file_name: String,
+}
+
+/// Checks that a path points to an audio file directly inside the music folder.
+fn import_target(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    let dir = music_dir(app)?;
+    let target = PathBuf::from(path);
+    let parent = target.parent().and_then(|p| p.canonicalize().ok());
+    let expected = dir.canonicalize().ok();
+    if parent.is_none() || parent != expected {
+        return Err("Недопустимый путь файла.".to_string());
+    }
+    let ext_ok = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| AUDIO_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err("Файл не похож на аудио.".to_string());
+    }
+    Ok(target)
+}
+
+/// Starts saving an audio file sent from the web view into the music folder.
 /// Used on Android: a picked file has no stable path for the next app launch,
 /// so it is copied to app storage and stays in the library after restart.
+/// Data goes in small chunks (`import_audio_chunk`) because one big IPC
+/// message is not delivered reliably by the Android WebView.
 #[tauri::command]
-pub async fn import_audio_file(app: AppHandle, file_name: String, data_base64: String) -> Result<DownloadResult, String> {
-    use base64::Engine as _;
-    let encoded = data_base64.trim();
-    if encoded.is_empty() {
-        return Err("Пустой файл.".to_string());
-    }
-    // Base64 is 4/3 of the raw size; reject oversized payloads before decoding.
-    if (encoded.len() as u64) > (MAX_BYTES / 3) * 4 + 4 {
-        return Err("Файл больше 150 МБ — слишком большой для загрузки.".to_string());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.as_bytes())
-        .map_err(|_| "Не удалось прочитать данные файла.".to_string())?;
+pub fn import_audio_begin(app: AppHandle, file_name: String) -> Result<ImportStart, String> {
     let name = sanitize_file_name(file_name.trim());
     let ext_ok = extension_of(&name)
         .map(|ext| AUDIO_EXTS.contains(&ext.as_str()))
@@ -250,15 +267,68 @@ pub async fn import_audio_file(app: AppHandle, file_name: String, data_base64: S
     }
     let dir = music_dir(&app)?;
     let target = unique_path(&dir, &name);
-    std::fs::write(&target, &bytes).map_err(|error| format!("Не удалось сохранить файл: {error}"))?;
+    std::fs::File::create(&target).map_err(|error| format!("Не удалось создать файл: {error}"))?;
+    Ok(ImportStart {
+        path: target.to_string_lossy().to_string(),
+        file_name: name,
+    })
+}
+
+/// Appends one base64 chunk to a file started by `import_audio_begin`.
+#[tauri::command]
+pub async fn import_audio_chunk(app: AppHandle, path: String, data_base64: String) -> Result<(), String> {
+    use base64::Engine as _;
+    use std::io::Write;
+    let target = import_target(&app, &path)?;
+    let encoded = data_base64.trim();
+    if encoded.is_empty() {
+        return Ok(());
+    }
+    if (encoded.len() as u64) > (MAX_BYTES / 3) * 4 + 4 {
+        return Err("Файл больше 150 МБ — слишком большой для загрузки.".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.as_bytes())
+        .map_err(|_| "Не удалось прочитать данные файла.".to_string())?;
+    let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    if size + bytes.len() as u64 > MAX_BYTES {
+        return Err("Файл больше 150 МБ — слишком большой для загрузки.".to_string());
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&target)
+        .map_err(|error| format!("Не удалось открыть файл: {error}"))?;
+    file.write_all(&bytes).map_err(|error| format!("Ошибка записи файла: {error}"))?;
+    Ok(())
+}
+
+/// Finishes a chunked import and returns the saved file.
+#[tauri::command]
+pub fn import_audio_finish(app: AppHandle, path: String) -> Result<DownloadResult, String> {
+    let target = import_target(&app, &path)?;
+    let size = std::fs::metadata(&target)
+        .map(|meta| meta.len())
+        .map_err(|error| format!("Не удалось прочитать файл: {error}"))?;
+    if size == 0 {
+        let _ = std::fs::remove_file(&target);
+        return Err("Пустой файл.".to_string());
+    }
     let final_name = target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or(name);
+        .unwrap_or_else(|| "track.mp3".to_string());
     Ok(DownloadResult {
         path: target.to_string_lossy().to_string(),
         file_name: final_name,
     })
+}
+
+/// Deletes an unfinished import file.
+#[tauri::command]
+pub fn import_audio_cancel(app: AppHandle, path: String) -> Result<(), String> {
+    let target = import_target(&app, &path)?;
+    let _ = std::fs::remove_file(&target);
+    Ok(())
 }
 
 fn json_text(value: Option<serde_json::Value>) -> String {
